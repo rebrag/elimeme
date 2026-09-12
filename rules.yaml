@@ -3,34 +3,62 @@
 # keyword: theme for the pre-generated image and a hint for naming.
 #
 # Account rules fire only on original posts from that exact handle (no replies, retweets, or quotes).
-# Keyword rules without a `handles:` list would fire for ANY tracked account, so they are omitted here.
+# Keyword rules without a `handles:` list would fire for ANY tracked account, so none are used here.
+# Every handle below is confirmed to be in the j7tracker tracked list (the feed only carries tracked accounts).
 defaults:
   cooldownMinutes: 10
   includeReplies: false
   includeRetweets: false
   includeQuotes: false
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
-  # Hard ceilings across all rules; remove or raise once you trust the behavior.
-  maxPerHour: 4
-  maxPerDay: 12
+  # Hard ceilings across all rules; raise once you trust the behavior.
+  maxPerHour: 6
+  maxPerDay: 20
 
 rules:
-  - type: account
-    handle: elonmusk
-    pair: TSLA
-    keyword: Tesla Cybertruck
+  # Tesla / SpaceX
+  - { type: account, handle: elonmusk, pair: TSLA, keyword: Tesla Cybertruck }
+  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck }
+  - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
 
-  - type: account
-    handle: tesla
-    pair: TSLA
-    keyword: Tesla Cybertruck
+  # Nvidia
+  - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
+  - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU }
 
-  - type: account
-    handle: nvidia
-    pair: NVDA
-    keyword: Nvidia GPU
+  # OpenAI (paired with long.xyz's OPENAI vault token)
+  - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
+  - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot }
 
-  - type: account
-    handle: jensenhuang
-    pair: NVDA
-    keyword: Nvidia GPU
+  # Anthropic (paired with long.xyz's ANTHROPIC vault token)
+  - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
+  - { type: account, handle: claudeai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
+  - { type: account, handle: darioamodei, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
+
+  # Big tech
+  - { type: account, handle: tim_cook, pair: AAPL, keyword: shiny apple }
+  - { type: account, handle: apple, pair: AAPL, keyword: shiny apple }
+  - { type: account, handle: amazon, pair: AMZN, keyword: smiling delivery box }
+  - { type: account, handle: jeffbezos, pair: AMZN, keyword: smiling delivery box }
+  - { type: account, handle: google, pair: GOOGL, keyword: colorful search magnifying glass }
+  - { type: account, handle: sundarpichai, pair: GOOGL, keyword: colorful search magnifying glass }
+  - { type: account, handle: googledeepmind, pair: GOOGL, keyword: colorful search magnifying glass }
+  - { type: account, handle: finkd, pair: META, keyword: VR headset }
+  - { type: account, handle: microsoft, pair: MSFT, keyword: four-color window }
+  - { type: account, handle: larryellison, pair: ORCL, keyword: red database server }
+  - { type: account, handle: intel, pair: INTC, keyword: blue microchip }
+  - { type: account, handle: michaeldell, pair: DELL, keyword: sleek laptop }
+  - { type: account, handle: netflix, pair: NFLX, keyword: popcorn and remote }
+  - { type: account, handle: roblox, pair: RBLX, keyword: blocky game avatar }
+  - { type: account, handle: figma, pair: FIG, keyword: design cursor and shapes }
+  - { type: account, handle: palantirtech, pair: PLTR, keyword: glowing crystal ball of data }
+
+  # Finance / crypto-adjacent stocks
+  - { type: account, handle: coinbase, pair: COIN, keyword: blue crypto coin }
+  - { type: account, handle: brian_armstrong, pair: COIN, keyword: blue crypto coin }
+  - { type: account, handle: saylor, pair: MSTR, keyword: laser eyes bitcoin }
+  - { type: account, handle: strategy, pair: MSTR, keyword: laser eyes bitcoin }
+  - { type: account, handle: gamestop, pair: GME, keyword: retro game controller }
+  - { type: account, handle: ryancohen, pair: GME, keyword: retro game controller }
+
+  # Politics
+  - { type: account, handle: realdonaldtrump, pair: DJT, keyword: patriotic bald eagle }
