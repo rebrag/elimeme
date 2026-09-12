@@ -76,10 +76,10 @@ export class Launcher {
     // 3. IPFS uploads (sequential: metadata needs the image CID).
     const imageCid = await this.d.api.uploadImage(image.bytes, image.filename, image.mime);
     mark("upload-image");
-    const description = `${idea.description} ${fill(rule.description, tweet)}`.trim();
+    // Description is a template fill, not model output: every generated token sits on the launch critical path.
     const metadataCid = await this.d.api.uploadMetadata({
       name: idea.name,
-      description,
+      description: fill(rule.description, tweet),
       feeReceiver: wallet,
       imageHash: `ipfs://${imageCid}`,
       socialLinks: [{ label: "X", url: tweet.url }],
