@@ -17,6 +17,8 @@ function kindAllowed(rule: ResolvedRule, tweet: TweetEvent): boolean {
       return rule.includeRetweets;
     case "quote":
       return rule.includeQuotes;
+    case "external":
+      return false;
   }
 }
 

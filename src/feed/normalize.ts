@@ -1,9 +1,15 @@
 import type { TweetEvent, TweetKind } from "./types.js";
 
 /**
- * Best-effort normalizer for j7tracker socket payloads.
- * The exact schema is confirmed against captured fixtures (see README "Capturing the feed");
- * this handles the field names seen in the j7tracker bundle plus common aliases.
+ * Normalizes j7tracker socket payloads (event "tweet" and the "initialTweets" backlog).
+ *
+ * Confirmed schema (captured Sept 2026):
+ *   { id, createdAt (ms number, or ISO string for external items), type: "TWEET"|"REPLY"|"EXTERNAL"|...,
+ *     author: { id, handle, name, avatar, ... }, text, isRetweet, isQuote, isReply, isSelfReply,
+ *     replyTo, quotedTweet, originalAuthor, media: { images: string[], videos: [...] }, originalMedia,
+ *     tweetUrl, provider, label?, category? }
+ *
+ * A generic fallback handles flat/twitter-api shaped objects so fixtures from other sources still parse.
  */
 
 type Rec = Record<string, unknown>;
@@ -29,16 +35,80 @@ function pickStr(obj: Rec, keys: string[]): string | undefined {
   return str(pick(obj, keys));
 }
 
-function collectMedia(obj: Rec): string[] {
+function toDate(v: unknown, fallback: Date): Date {
+  if (typeof v === "number" && Number.isFinite(v)) return new Date(v < 1e12 ? v * 1000 : v);
+  if (typeof v === "string" && !Number.isNaN(Date.parse(v))) return new Date(v);
+  return fallback;
+}
+
+function isImageUrl(u: string): boolean {
+  return /^https?:\/\//.test(u) && !/\.(mp4|m3u8|webm)(\?|$)/i.test(u);
+}
+
+/** j7tracker shape: media: { images: string[] } plus optional originalMedia for retweets. */
+function j7Media(obj: Rec): string[] {
+  const out: string[] = [];
+  for (const key of ["media", "originalMedia"]) {
+    const m = obj[key];
+    if (!isRec(m)) continue;
+    const images = m["images"];
+    if (!Array.isArray(images)) continue;
+    for (const img of images) {
+      if (typeof img === "string" && isImageUrl(img)) out.push(img);
+      else if (isRec(img)) {
+        const u = pickStr(img, ["url", "media_url_https", "src"]);
+        if (u && isImageUrl(u)) out.push(u);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
+function j7Kind(obj: Rec): TweetKind {
+  const type = str(obj["type"])?.toUpperCase();
+  if (type === "EXTERNAL") return "external";
+  if (obj["isRetweet"] === true || type === "RETWEET") return "retweet";
+  if (obj["isQuote"] === true || type === "QUOTE") return "quote";
+  if (obj["isReply"] === true || type === "REPLY") return "reply";
+  return "original";
+}
+
+function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
+  const author = obj["author"];
+  if (!isRec(author)) return undefined;
+  const handle = pickStr(author, ["handle", "screen_name", "username"]);
+  const id = pickStr(obj, ["id"]);
+  const text = str(obj["text"]) ?? "";
+  if (!handle || !id) return undefined;
+  const cleanHandle = handle.replace(/^@/, "").toLowerCase();
+  const kind = j7Kind(obj);
+  const url = pickStr(obj, ["tweetUrl", "url"]) ?? `https://x.com/${cleanHandle}/status/${id}`;
+  return {
+    id,
+    url,
+    authorHandle: cleanHandle,
+    authorName: pickStr(author, ["name"]) ?? handle,
+    text,
+    mediaUrls: j7Media(obj),
+    kind,
+    createdAt: toDate(obj["createdAt"], receivedAt),
+    receivedAt,
+    raw: obj,
+  };
+}
+
+/* ---------- generic fallback (flat / twitter-api shaped payloads) ---------- */
+
+function collectMediaGeneric(obj: Rec): string[] {
   const out = new Set<string>();
   const add = (v: unknown) => {
-    if (typeof v === "string" && /^https?:\/\//.test(v)) out.add(v);
+    if (typeof v === "string" && isImageUrl(v)) out.add(v);
     else if (Array.isArray(v)) v.forEach(add);
     else if (isRec(v)) {
       for (const k of ["media_url_https", "media_url", "url", "src", "image", "image_url", "preview_image_url"]) {
         const val = v[k];
         if (typeof val === "string") {
-          out.add(val);
+          if (isImageUrl(val)) out.add(val);
           break;
         }
       }
@@ -58,10 +128,10 @@ function collectMedia(obj: Rec): string[] {
     if (isRec(v) && "media" in v) add(v["media"]);
     else add(v);
   }
-  return [...out].filter((u) => !/\.(mp4|m3u8)(\?|$)/i.test(u));
+  return [...out];
 }
 
-function inferKind(obj: Rec, text: string): TweetKind {
+function inferKindGeneric(obj: Rec, text: string): TweetKind {
   const kinds = pick(obj, ["tweet_kinds", "kinds", "kind", "type", "tweet_type"]);
   const kindText = (Array.isArray(kinds) ? kinds.join(" ") : (str(kinds) ?? "")).toLowerCase();
   if (/retweet|\brt\b/.test(kindText) || /^RT @/.test(text)) return "retweet";
@@ -86,9 +156,7 @@ function unwrap(payload: unknown): Rec | undefined {
   return payload;
 }
 
-export function normalizeTweet(payload: unknown, receivedAt: Date = new Date()): TweetEvent | undefined {
-  const obj = unwrap(payload);
-  if (!obj) return undefined;
+function normalizeGeneric(obj: Rec, receivedAt: Date): TweetEvent | undefined {
   const text = pickStr(obj, ["tweet_text", "tweetedContent", "text", "full_text", "content", "tweetText"]);
   const id = pickStr(obj, ["tweet_id", "tweetId", "id_str", "id"]);
   const user = pick(obj, ["user", "author", "tweet_author", "tweetedUser"]);
@@ -111,21 +179,26 @@ export function normalizeTweet(payload: unknown, receivedAt: Date = new Date()):
     (userRec ? pickStr(userRec, ["name", "display_name"]) : undefined) ??
     handle;
   const cleanHandle = handle.replace(/^@/, "").toLowerCase();
-  const url = pickStr(obj, ["tweetUrl", "tweet_url", "url", "link"]) ?? `https://x.com/${cleanHandle}/status/${id}`;
-  const createdRaw = pick(obj, ["created_at", "createdAt", "tweetTime", "timestamp", "time"]);
-  let createdAt = receivedAt;
-  if (typeof createdRaw === "number") createdAt = new Date(createdRaw < 1e12 ? createdRaw * 1000 : createdRaw);
-  else if (typeof createdRaw === "string" && !Number.isNaN(Date.parse(createdRaw))) createdAt = new Date(createdRaw);
   return {
     id,
-    url,
+    url: pickStr(obj, ["tweetUrl", "tweet_url", "url", "link"]) ?? `https://x.com/${cleanHandle}/status/${id}`,
     authorHandle: cleanHandle,
     authorName,
     text,
-    mediaUrls: collectMedia(obj),
-    kind: inferKind(obj, text),
-    createdAt,
+    mediaUrls: collectMediaGeneric(obj),
+    kind: inferKindGeneric(obj, text),
+    createdAt: toDate(pick(obj, ["created_at", "createdAt", "tweetTime", "timestamp", "time"]), receivedAt),
     receivedAt,
-    raw: payload,
+    raw: obj,
   };
+}
+
+export function normalizeTweet(payload: unknown, receivedAt: Date = new Date()): TweetEvent | undefined {
+  const obj = unwrap(payload);
+  if (!obj) return undefined;
+  if (isRec(obj["author"]) && typeof obj["id"] !== "undefined") {
+    const j7 = normalizeJ7(obj, receivedAt);
+    if (j7) return j7;
+  }
+  return normalizeGeneric(obj, receivedAt);
 }

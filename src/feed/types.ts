@@ -1,4 +1,5 @@
-export type TweetKind = "original" | "reply" | "retweet" | "quote";
+/** "external" = non-Twitter items j7tracker mixes into the feed (e.g. Instagram posts); never launchable. */
+export type TweetKind = "original" | "reply" | "retweet" | "quote" | "external";
 
 export interface TweetEvent {
   /** Tweet id as a string (snowflake). */

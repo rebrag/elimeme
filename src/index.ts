@@ -44,6 +44,10 @@ async function main(): Promise<void> {
   );
 
   let inFlight = 0;
+  feed.on("backlog", (tweets: TweetEvent[]) => {
+    for (const t of tweets) app.store.markSeen(t.id);
+    log.info({ count: tweets.length }, "marked backlog tweets as seen");
+  });
   feed.on("tweet", (tweet: TweetEvent) => {
     void handle(tweet);
   });

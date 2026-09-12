@@ -49,11 +49,23 @@ It is the value the site sends as `session_id` or as the `Authorization: Bearer`
 Paste it into `J7_JWT`.
 When it expires the bot logs an auth error and you repeat this step.
 
-### Confirming the feed schema
+### How the feed works
 
-The first time you run with a new JWT, set `J7_CAPTURE=true`.
-Raw socket events are written to `test/fixtures/captured/`.
-If tweets are not being recognized, look at those files and set `J7_TWEET_EVENTS` to the event name that carries tweets, or extend `src/feed/normalize.ts`.
+The bot connects the way the web app does: a websocket-only socket.io connection to `https://nyc.j7tracker.io` with the JWT in the auth payload, followed by a `user_connected` emit.
+On connect the server sends `initialTweets` (the last 100 tweets); these are marked as seen and never launched.
+Live posts arrive on the `tweet` event with `author.handle`, `text`, `isRetweet` / `isQuote` / `isReply` flags, `media.images`, and `tweetUrl`.
+Non-Twitter items (type `EXTERNAL`, e.g. Instagram) are ignored.
+
+The feed carries every account j7tracker tracks, so a rule only fires if that account is in the feed.
+If a handle you care about never shows up, add it to your watched accounts in the j7tracker UI.
+
+Test the feed alone, without Privy or the wallet:
+
+```bash
+npm run feed-test -- --seconds 60
+```
+
+Raw events are written to `test/fixtures/captured/` (gitignored) for inspection.
 
 ### Privy session for long.xyz
 

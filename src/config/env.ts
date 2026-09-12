@@ -24,7 +24,8 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
-  J7_SOCKET_URL: z.string().url().default("https://j7tracker.io"),
+  /** Regional socket host; the app connects to nyc (eu/lax/sgp return 404 for the feed socket). */
+  J7_SOCKET_URL: z.string().url().default("https://nyc.j7tracker.io"),
   ROBINHOOD_RPC_URL: z.string().url().default("https://rpc.mainnet.chain.robinhood.com"),
   MIN_ETH_BALANCE: z
     .string()
