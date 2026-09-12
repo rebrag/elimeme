@@ -1,14 +1,18 @@
 # Watch rules. First match wins, so order = priority.
 # pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
 # keyword: theme for the pre-generated image and a hint for naming.
+#
+# Account rules fire only on original posts from that exact handle (no replies, retweets, or quotes).
+# Keyword rules without a `handles:` list would fire for ANY tracked account, so they are omitted here.
 defaults:
   cooldownMinutes: 10
   includeReplies: false
   includeRetweets: false
   includeQuotes: false
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
-  # maxPerHour: 6
-  # maxPerDay: 20
+  # Hard ceilings across all rules; remove or raise once you trust the behavior.
+  maxPerHour: 4
+  maxPerDay: 12
 
 rules:
   - type: account
@@ -17,17 +21,16 @@ rules:
     keyword: Tesla Cybertruck
 
   - type: account
+    handle: tesla
+    pair: TSLA
+    keyword: Tesla Cybertruck
+
+  - type: account
     handle: nvidia
     pair: NVDA
     keyword: Nvidia GPU
 
-  - type: keyword
-    pattern: "\\b(nvidia|nvda|jensen)\\b"
+  - type: account
+    handle: jensenhuang
     pair: NVDA
     keyword: Nvidia GPU
-
-  - type: keyword
-    pattern: "\\b(spacex|starship|falcon)\\b"
-    handles: [elonmusk, spacex]
-    pair: SPCX
-    keyword: SpaceX Starship rocket
