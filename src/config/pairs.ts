@@ -6,7 +6,8 @@ import { z } from "zod";
 export const PairSchema = z.object({
   symbol: z.string(),
   name: z.string(),
-  kind: z.enum(["native", "stable", "token", "stock"]),
+  /** long.xyz's grouping: native, stable, token, stock, etf, ... (open set; the site adds kinds). */
+  kind: z.string().min(1),
   address: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
   decimals: z.number().int().nonnegative(),
   available: z.boolean().optional(),

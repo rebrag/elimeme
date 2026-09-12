@@ -19,7 +19,8 @@
     "extract-pairs": "tsx scripts/extract-pairs.ts",
     "check": "tsx scripts/check.ts",
     "dry-launch": "tsx scripts/dry-launch.ts",
-    "probe": "tsx scripts/probe.ts"
+    "probe": "tsx scripts/probe.ts",
+    "gen-wallet": "tsx scripts/gen-wallet.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",

@@ -22,6 +22,13 @@ async function main(): Promise<void> {
   if (failed.length > 0)
     log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing in dry-run");
 
+  if (!env.J7_JWT) {
+    log.fatal(
+      "J7_JWT is not set; the live feed needs a j7tracker session token (see README). Use npm run dry-launch to test without it.",
+    );
+    process.exit(1);
+  }
+
   const feed = new J7Feed(
     {
       url: env.J7_SOCKET_URL,

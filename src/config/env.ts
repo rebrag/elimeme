@@ -12,10 +12,18 @@ const EnvSchema = z.object({
   HOT_WALLET_PRIVATE_KEY: z
     .string()
     .regex(hexKey, "HOT_WALLET_PRIVATE_KEY must be a 0x-prefixed 32-byte hex string")
+    .refine(
+      (v) => !/^0x0+$/.test(v),
+      "HOT_WALLET_PRIVATE_KEY is still the placeholder; run `npm run gen-wallet` and paste the key",
+    )
     .transform((v) => v as Hex),
   ANTHROPIC_API_KEY: z.string().min(1),
   OPENAI_API_KEY: z.string().min(1).optional(),
-  J7_JWT: z.string().min(1),
+  /** Required only by the live feed (npm run dev); check/dry-launch/pregenerate work without it. */
+  J7_JWT: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   J7_SOCKET_URL: z.string().url().default("https://j7tracker.io"),
   ROBINHOOD_RPC_URL: z.string().url().default("https://rpc.mainnet.chain.robinhood.com"),
   MIN_ETH_BALANCE: z

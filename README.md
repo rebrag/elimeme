@@ -16,6 +16,17 @@ The bot calls the same three long.xyz backend endpoints the web app uses, then s
 6. Image and metadata are uploaded to IPFS through long.xyz, then long.xyz prepares the launch calldata.
 7. In dry-run mode the payload is logged. In live mode the transaction is sent and confirmed.
 
+## Accounts you need
+
+| What                                   | Where                                                | Why                                                                                                   |
+| -------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Anthropic API key                      | console.anthropic.com                                | Coin naming and the animal check (two short Sonnet calls per launch)                                  |
+| OpenAI API key                         | platform.openai.com                                  | gpt-image-1 images; optional if every rule has a `fallbackImage`                                      |
+| j7tracker login                        | discord.gg/j7tracker hands out free credentials      | The live tweet feed. Only needed for `npm run dev`, not for dry runs                                  |
+| Hot wallet with ETH on Robinhood Chain | `npm run gen-wallet`, then bridge a little ETH to it | Signs the launch tx. Gas is tiny (a launch costs well under 0.002 ETH); 0.01 ETH covers many launches |
+
+long.xyz itself needs no account: the bot signs in with the hot wallet through Privy on first use.
+
 ## Setup
 
 ```bash
