@@ -20,8 +20,6 @@ export const CoinIdeaSchema = z.object({
     .min(1)
     .max(40)
     .describe("Single concrete subject or concept of the tweet, suitable as an image prompt subject"),
-  description: z.string().max(200).describe("One punchy sentence for the coin description, referencing the tweet"),
-  confidence: z.number().min(0).max(1).describe("How clearly the tweet suggests a coin concept"),
 });
 export type CoinIdea = z.infer<typeof CoinIdeaSchema>;
 
