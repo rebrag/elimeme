@@ -1,0 +1,35 @@
+/**
+ * Shows the hot wallet, its balance, Privy session state, and the launch log.
+ *   npm run status
+ *   npm run status -- --all   (every recorded launch, not just the last 20)
+ */
+import { formatEther } from "viem";
+import { buildApp } from "../src/app.js";
+import { ROBINHOOD_EXPLORER_URL } from "../src/long/constants.js";
+
+const app = await buildApp();
+const { clients, store, env } = app;
+const wei = await clients.publicClient.getBalance({ address: clients.account.address });
+
+console.log(`mode:      ${env.LIVE ? "LIVE" : "dry-run"}`);
+console.log(`wallet:    ${clients.account.address}`);
+console.log(`balance:   ${formatEther(wei)} ETH on Robinhood Chain`);
+console.log(`explorer:  ${ROBINHOOD_EXPLORER_URL}/address/${clients.account.address}`);
+console.log(`long.xyz:  https://app.long.xyz/profile (connect this wallet to see launches and claimable fees)`);
+console.log(`rules:     ${app.rules.rules.map((r) => `${r.id}`).join(", ")}`);
+
+const all = process.argv.includes("--all");
+const launches = all ? store.launches : store.launches.slice(-20);
+console.log(`\nlaunches:  ${store.launches.length} recorded${all ? "" : " (showing last 20)"}`);
+for (const l of launches) {
+  const when = l.finishedAt.replace("T", " ").slice(0, 19);
+  const tag = l.error ? "FAILED " : l.dryRun ? "DRY-RUN" : "LIVE   ";
+  console.log(
+    `\n[${tag}] ${when}  @${l.handle}  ${l.pairSymbol}  ${l.name || "-"} ($${l.ticker || "-"})  ${l.elapsedMs}ms`,
+  );
+  console.log(`  tweet:  ${l.tweetUrl}`);
+  if (l.tokenAddress) console.log(`  token:  https://app.long.xyz/tokens/${l.tokenAddress}`);
+  if (l.txHash) console.log(`  tx:     ${ROBINHOOD_EXPLORER_URL}/tx/${l.txHash}`);
+  if (l.error) console.log(`  error:  ${l.error}`);
+}
+await store.flush();

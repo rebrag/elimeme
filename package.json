@@ -21,7 +21,8 @@
     "dry-launch": "tsx scripts/dry-launch.ts",
     "probe": "tsx scripts/probe.ts",
     "gen-wallet": "tsx scripts/gen-wallet.ts",
-    "feed-test": "tsx scripts/feed-test.ts"
+    "feed-test": "tsx scripts/feed-test.ts",
+    "status": "tsx scripts/status.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",
