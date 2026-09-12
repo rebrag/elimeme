@@ -40,7 +40,48 @@ if (!match) {
   process.exit(1);
 }
 app.log.info({ rule: match.rule.id, pair: match.rule.pair.symbol, live: app.env.LIVE }, "matched; running pipeline");
-const result = await app.launcher.launch(tweet, match.rule);
+const startedAt = new Date();
+let result;
+try {
+  result = await app.launcher.launch(tweet, match.rule);
+} catch (err) {
+  const finishedAt = new Date();
+  app.store.recordLaunch({
+    tweetId: tweet.id,
+    tweetUrl: tweet.url,
+    handle: tweet.authorHandle,
+    ruleId: match.rule.id,
+    pairSymbol: match.rule.pair.symbol,
+    name: "",
+    ticker: "",
+    dryRun: !app.env.LIVE,
+    txHash: null,
+    tokenAddress: null,
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+    elapsedMs: finishedAt.getTime() - startedAt.getTime(),
+    error: (err as Error).message,
+  });
+  await app.store.flush();
+  throw err;
+}
+const finishedAt = new Date();
+app.store.recordLaunch({
+  tweetId: tweet.id,
+  tweetUrl: tweet.url,
+  handle: tweet.authorHandle,
+  ruleId: match.rule.id,
+  pairSymbol: match.rule.pair.symbol,
+  name: result.name,
+  ticker: result.ticker,
+  dryRun: result.dryRun,
+  txHash: result.txHash,
+  tokenAddress: result.tokenAddress,
+  startedAt: startedAt.toISOString(),
+  finishedAt: finishedAt.toISOString(),
+  elapsedMs: finishedAt.getTime() - startedAt.getTime(),
+  error: null,
+});
 console.log(
   JSON.stringify(
     {
