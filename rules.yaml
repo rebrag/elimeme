@@ -1,0 +1,33 @@
+# Watch rules. First match wins, so order = priority.
+# pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
+# keyword: theme for the pre-generated image and a hint for naming.
+defaults:
+  cooldownMinutes: 10
+  includeReplies: false
+  includeRetweets: false
+  includeQuotes: false
+  description: "Launched the moment @{handle} tweeted. {tweetUrl}"
+  # maxPerHour: 6
+  # maxPerDay: 20
+
+rules:
+  - type: account
+    handle: elonmusk
+    pair: TSLA
+    keyword: Tesla Cybertruck
+
+  - type: account
+    handle: nvidia
+    pair: NVDA
+    keyword: Nvidia GPU
+
+  - type: keyword
+    pattern: "\\b(nvidia|nvda|jensen)\\b"
+    pair: NVDA
+    keyword: Nvidia GPU
+
+  - type: keyword
+    pattern: "\\b(spacex|starship|falcon)\\b"
+    handles: [elonmusk, spacex]
+    pair: SPCX
+    keyword: SpaceX Starship rocket

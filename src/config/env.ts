@@ -1,0 +1,57 @@
+import "dotenv/config";
+import { z } from "zod";
+import type { Hex } from "viem";
+
+const hexKey = /^0x[0-9a-fA-F]{64}$/;
+
+const EnvSchema = z.object({
+  LIVE: z
+    .string()
+    .default("false")
+    .transform((v) => v.trim().toLowerCase() === "true"),
+  HOT_WALLET_PRIVATE_KEY: z
+    .string()
+    .regex(hexKey, "HOT_WALLET_PRIVATE_KEY must be a 0x-prefixed 32-byte hex string")
+    .transform((v) => v as Hex),
+  ANTHROPIC_API_KEY: z.string().min(1),
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  J7_JWT: z.string().min(1),
+  J7_SOCKET_URL: z.string().url().default("https://j7tracker.io"),
+  ROBINHOOD_RPC_URL: z.string().url().default("https://rpc.mainnet.chain.robinhood.com"),
+  MIN_ETH_BALANCE: z
+    .string()
+    .default("0.002")
+    .transform((v) => Number(v))
+    .pipe(z.number().nonnegative()),
+  RULES_FILE: z.string().default("rules.yaml"),
+  STATE_DIR: z.string().default("state"),
+  CACHE_DIR: z.string().default("cache"),
+  LOG_LEVEL: z.string().default("info"),
+  CLAUDE_MODEL: z.string().default("claude-sonnet-5"),
+  IMAGE_MODEL: z.string().default("gpt-image-1"),
+  LIVE_IMAGE_TIMEOUT_MS: z
+    .string()
+    .default("12000")
+    .transform((v) => Number(v))
+    .pipe(z.number().int().positive()),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+let cached: Env | undefined;
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  if (cached) return cached;
+  const parsed = EnvSchema.safeParse(source);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
+    throw new Error(`Invalid environment:\n${issues}`);
+  }
+  cached = parsed.data;
+  return cached;
+}
+
+/** Test helper: clear the memoized env. */
+export function resetEnvCache(): void {
+  cached = undefined;
+}

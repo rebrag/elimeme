@@ -1,0 +1,198 @@
+import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
+import { browserFetch, multipartForm } from "../http.js";
+import {
+  BROWSER_USER_AGENT,
+  LAUNCH_FACTORY_ADDRESS,
+  LONG_API_KEY,
+  LONG_API_URL,
+  LONG_APP_ORIGIN,
+  ROBINHOOD_CHAIN_ID,
+} from "./constants.js";
+
+export class LongApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message);
+    this.name = "LongApiError";
+  }
+}
+
+export interface MetadataInput {
+  name: string;
+  description: string;
+  feeReceiver: Address;
+  /** "ipfs://<cid>" */
+  imageHash: string;
+  socialLinks?: { label: string; url: string }[];
+}
+
+export interface PrepareLaunchInput {
+  launcher: Address;
+  name: string;
+  ticker: string;
+  numeraire: Address;
+  /** "ipfs://<cid>" */
+  tokenURI: string;
+  feeReceiver: Address;
+}
+
+export interface PreparedLaunch {
+  to: Address;
+  data: Hex;
+  expectedAsset: Address;
+  deadline: number;
+}
+
+function extractMessage(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const m = (body as { message?: unknown }).message;
+  if (typeof m === "string" && m.length > 0) return m;
+  if (Array.isArray(m) && m.every((x) => typeof x === "string")) return m.join(", ");
+  return undefined;
+}
+
+export class LongApi {
+  constructor(
+    private readonly fetchImpl: typeof fetch = browserFetch,
+    private readonly baseUrl: string = LONG_API_URL,
+    private readonly apiKey: string = LONG_API_KEY,
+  ) {}
+
+  /**
+   * api.long.xyz sits behind Cloudflare bot protection that 403s Node's default
+   * user agent; a browser UA plus the app origin is enough to be let through.
+   */
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      "x-api-key": this.apiKey,
+      "User-Agent": BROWSER_USER_AGENT,
+      Accept: "application/json, text/plain, */*",
+      Origin: LONG_APP_ORIGIN,
+      Referer: `${LONG_APP_ORIGIN}/`,
+      ...extra,
+    };
+  }
+
+  private async json<T>(res: Response, what: string): Promise<T> {
+    const text = await res.text();
+    let body: unknown = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      /* keep text */
+    }
+    if (!res.ok) {
+      throw new LongApiError(extractMessage(body) ?? `${what} failed (${res.status})`, res.status, body);
+    }
+    return body as T;
+  }
+
+  /** Returns the IPFS CID (no ipfs:// prefix). */
+  async uploadImage(bytes: Uint8Array, filename: string, mime: string): Promise<string> {
+    if (bytes.length === 0) throw new Error("image is empty");
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const res = await this.fetchImpl(`${this.baseUrl}/ipfs/upload-image`, {
+      method: "POST",
+      headers: this.headers(),
+      body: multipartForm("image", buffer, filename, mime),
+    });
+    const { result } = await this.json<{ result: string }>(res, "image upload");
+    if (typeof result !== "string" || result.length === 0) {
+      throw new LongApiError("image upload returned no hash", res.status, result);
+    }
+    return result;
+  }
+
+  /** Returns the metadata CID (no ipfs:// prefix). */
+  async uploadMetadata(input: MetadataInput): Promise<string> {
+    const body = {
+      name: input.name,
+      description: input.description,
+      fee_receiver: input.feeReceiver,
+      image_hash: input.imageHash,
+      social_links: input.socialLinks ?? [],
+      vesting_recipients: [{ address: "0x0000000000000000000000000000000000000000", amount: 0 }],
+      categories: [] as string[],
+    };
+    const res = await this.fetchImpl(`${this.baseUrl}/ipfs/upload-metadata`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    const { result } = await this.json<{ result: string }>(res, "metadata upload");
+    if (typeof result !== "string" || result.length === 0) {
+      throw new LongApiError("metadata upload returned no hash", res.status, result);
+    }
+    return result;
+  }
+
+  async prepareLaunch(input: PrepareLaunchInput, privyAccessToken: string): Promise<PreparedLaunch> {
+    const res = await this.fetchImpl(`${this.baseUrl}/robinhood/prepare-launch`, {
+      method: "POST",
+      headers: this.headers({ Authorization: `Bearer ${privyAccessToken}`, "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    });
+    const body = await this.json<unknown>(res, "launch preparation");
+    return validatePreparedLaunch(body, LAUNCH_FACTORY_ADDRESS);
+  }
+
+  /** Raw asset lookup; returns the HTTP status and whether `result` was present. */
+  async getAsset(token: Address, chainId: number = ROBINHOOD_CHAIN_ID): Promise<{ status: number; indexed: boolean }> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/assets/${token}?chainId=${chainId}`, {
+        headers: this.headers(),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return { status: res.status, indexed: false };
+      const body = (await res.json()) as { result?: unknown };
+      return { status: res.status, indexed: Boolean(body.result) };
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  async isAssetIndexed(token: Address, chainId: number = ROBINHOOD_CHAIN_ID): Promise<boolean> {
+    try {
+      return (await this.getAsset(token, chainId)).indexed;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** Mirrors the checks app.long.xyz performs before signing. */
+export function validatePreparedLaunch(
+  body: unknown,
+  factory: Address,
+  now: number = Math.floor(Date.now() / 1000),
+): PreparedLaunch {
+  if (!body || typeof body !== "object") throw new Error("Launch preparation returned an invalid response");
+  const l = body as Record<string, unknown>;
+  if (l["chainId"] !== ROBINHOOD_CHAIN_ID) {
+    throw new Error(`Launch preparation targets chain ${String(l["chainId"])}, expected ${ROBINHOOD_CHAIN_ID}`);
+  }
+  const to = l["to"];
+  if (typeof to !== "string" || !isAddress(to) || getAddress(to) !== getAddress(factory)) {
+    throw new Error("Launch preparation targets an unexpected contract");
+  }
+  if (l["value"] !== undefined && l["value"] !== "0" && l["value"] !== 0) {
+    throw new Error("Launch preparation requested a non-zero value");
+  }
+  const data = l["data"];
+  if (typeof data !== "string" || !isHex(data) || data.length < 10) {
+    throw new Error("Launch preparation returned invalid calldata");
+  }
+  const asset = l["expectedAsset"];
+  if (typeof asset !== "string" || !isAddress(asset)) {
+    throw new Error("Launch preparation returned an invalid asset address");
+  }
+  const deadline = Number(l["deadline"]);
+  if (!Number.isInteger(deadline) || deadline <= 0) throw new Error("Launch preparation returned an invalid deadline");
+  if (deadline <= now) throw new Error(`Launch preparation deadline already passed (${deadline} <= ${now})`);
+  return { to: getAddress(to), data, expectedAsset: getAddress(asset), deadline };
+}

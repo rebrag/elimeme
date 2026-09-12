@@ -1,0 +1,121 @@
+import { readFile } from "node:fs/promises";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+import { getAddress } from "viem";
+import { loadPairs, type Pair } from "./pairs.js";
+
+const HandleSchema = z
+  .string()
+  .min(1)
+  .transform((h) => h.replace(/^@/, "").trim().toLowerCase());
+
+const BaseRule = z.object({
+  id: z.string().min(1).optional(),
+  pair: z.string().min(1),
+  /** Theme used for image pre-generation and as a hint to the name/ticker extractor. */
+  keyword: z.string().min(1).optional(),
+  /** Path to a fallback image (png/jpg) used when generation is unavailable. */
+  fallbackImage: z.string().min(1).optional(),
+  cooldownMinutes: z.number().positive().optional(),
+  includeReplies: z.boolean().optional(),
+  includeRetweets: z.boolean().optional(),
+  includeQuotes: z.boolean().optional(),
+  description: z.string().optional(),
+});
+
+const AccountRule = BaseRule.extend({
+  type: z.literal("account"),
+  handle: HandleSchema,
+});
+
+const KeywordRule = BaseRule.extend({
+  type: z.literal("keyword"),
+  pattern: z.string().min(1),
+  handles: z.array(HandleSchema).optional(),
+});
+
+const DefaultsSchema = z.object({
+  cooldownMinutes: z.number().positive().default(10),
+  includeReplies: z.boolean().default(false),
+  includeRetweets: z.boolean().default(false),
+  includeQuotes: z.boolean().default(false),
+  description: z.string().default("Launched the moment @{handle} tweeted. {tweetUrl}"),
+  maxPerHour: z.number().int().positive().optional(),
+  maxPerDay: z.number().int().positive().optional(),
+});
+
+const RulesFileSchema = z.object({
+  defaults: DefaultsSchema.optional(),
+  rules: z.array(z.discriminatedUnion("type", [AccountRule, KeywordRule])).min(1),
+});
+
+export type RulesDefaults = z.infer<typeof DefaultsSchema>;
+
+export interface ResolvedRule {
+  id: string;
+  type: "account" | "keyword";
+  handle?: string | undefined;
+  handles?: string[] | undefined;
+  pattern?: RegExp | undefined;
+  pair: Pair;
+  keyword: string | undefined;
+  fallbackImage: string | undefined;
+  cooldownMinutes: number;
+  includeReplies: boolean;
+  includeRetweets: boolean;
+  includeQuotes: boolean;
+  description: string;
+}
+
+export interface RulesConfig {
+  defaults: RulesDefaults;
+  rules: ResolvedRule[];
+}
+
+export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
+  const file = RulesFileSchema.parse(raw);
+  const parsed = { defaults: DefaultsSchema.parse(file.defaults ?? {}), rules: file.rules };
+  const bySymbol = new Map(pairs.map((p) => [p.symbol.toUpperCase(), p]));
+  const byAddress = new Map(pairs.map((p) => [p.address.toLowerCase(), p]));
+  const ids = new Set<string>();
+
+  const rules = parsed.rules.map((r, i): ResolvedRule => {
+    const pair = r.pair.startsWith("0x") ? byAddress.get(r.pair.toLowerCase()) : bySymbol.get(r.pair.toUpperCase());
+    if (!pair) {
+      throw new Error(`rule ${i}: unknown pair "${r.pair}". Known: ${[...bySymbol.keys()].join(", ")}`);
+    }
+    if (pair.available === false) {
+      throw new Error(`rule ${i}: pair ${pair.symbol} is marked unavailable on long.xyz`);
+    }
+    getAddress(pair.address);
+    const id = r.id ?? (r.type === "account" ? `account:${r.handle}:${pair.symbol}` : `keyword:${i}:${pair.symbol}`);
+    if (ids.has(id)) throw new Error(`duplicate rule id "${id}"`);
+    ids.add(id);
+    const common = {
+      id,
+      pair,
+      keyword: r.keyword ?? (r.type === "account" ? pair.name : undefined),
+      fallbackImage: r.fallbackImage,
+      cooldownMinutes: r.cooldownMinutes ?? parsed.defaults.cooldownMinutes,
+      includeReplies: r.includeReplies ?? parsed.defaults.includeReplies,
+      includeRetweets: r.includeRetweets ?? parsed.defaults.includeRetweets,
+      includeQuotes: r.includeQuotes ?? parsed.defaults.includeQuotes,
+      description: r.description ?? parsed.defaults.description,
+    };
+    if (r.type === "account") return { ...common, type: "account", handle: r.handle };
+    let pattern: RegExp;
+    try {
+      pattern = new RegExp(r.pattern, "i");
+    } catch (e) {
+      throw new Error(`rule ${i}: invalid pattern "${r.pattern}": ${(e as Error).message}`, { cause: e });
+    }
+    return { ...common, type: "keyword", pattern, handles: r.handles };
+  });
+
+  return { defaults: parsed.defaults, rules };
+}
+
+export async function loadRules(file: string, pairsFile?: string): Promise<RulesConfig> {
+  const [raw, pairs] = await Promise.all([readFile(file, "utf8"), loadPairs(pairsFile)]);
+  return resolveRules(parseYaml(raw), pairs);
+}

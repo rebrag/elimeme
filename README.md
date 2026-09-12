@@ -1,0 +1,108 @@
+# elimeme
+
+Tweet-triggered coin launcher for [long.xyz](https://app.long.xyz) on Robinhood Chain.
+It watches the j7tracker live tweet feed and, when a tweet matches a rule, launches a coin paired with the right Robinhood stock token within seconds.
+
+No browser automation is involved.
+The bot calls the same three long.xyz backend endpoints the web app uses, then signs and broadcasts the prepared launch transaction with a dedicated hot wallet.
+
+## How a launch works
+
+1. j7tracker pushes a tweet over its socket feed.
+2. `rules.yaml` decides whether it fires and which pair (numeraire) to use.
+3. Claude names the coin, proposes tickers, and checks whether the tweet image is an animal.
+4. The image is the tweet's animal picture, else a pre-generated gpt-image-1 picture for the rule's keyword.
+5. The first available ticker is picked on-chain.
+6. Image and metadata are uploaded to IPFS through long.xyz, then long.xyz prepares the launch calldata.
+7. In dry-run mode the payload is logged. In live mode the transaction is sent and confirmed.
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Fill in `.env`:
+
+- `HOT_WALLET_PRIVATE_KEY`: a fresh wallet funded with a small amount of ETH on Robinhood Chain (chain id 4663).
+- `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
+- `J7_JWT`: see below.
+- Keep `LIVE=false` until a dry run looks right.
+
+### Getting the j7tracker JWT
+
+j7tracker's login page uses Cloudflare Turnstile, so the bot cannot log in by itself.
+Log in once in a normal browser with "Remember me" checked, open DevTools, and copy the session JWT.
+It is the value the site sends as `session_id` or as the `Authorization: Bearer` header on its API calls.
+Paste it into `J7_JWT`.
+When it expires the bot logs an auth error and you repeat this step.
+
+### Confirming the feed schema
+
+The first time you run with a new JWT, set `J7_CAPTURE=true`.
+Raw socket events are written to `test/fixtures/captured/`.
+If tweets are not being recognized, look at those files and set `J7_TWEET_EVENTS` to the event name that carries tweets, or extend `src/feed/normalize.ts`.
+
+### Privy session for long.xyz
+
+long.xyz's prepare-launch endpoint needs a Privy user token.
+The bot signs a Sign-In With Ethereum message with the hot wallet and exchanges it for a token automatically.
+Tokens are cached in `cache/privy.json` and refreshed before they expire.
+
+If Privy rejects the headless login with a captcha error, connect the hot wallet to app.long.xyz once in a browser, then copy `privy:refresh_token` from localStorage and seed the cache:
+
+```bash
+npx tsx -e "import('./src/app.js').then(async m=>{const a=await m.buildApp();await a.privy.seedRefreshToken(process.argv[1]);console.log('ok')})" <refresh_token>
+```
+
+## Rules
+
+Edit `rules.yaml`. Two rule types:
+
+- `account`: fires on every original tweet from `handle`, paired with `pair`.
+- `keyword`: fires when the tweet text matches `pattern` (case-insensitive regex), optionally limited to `handles`.
+
+`pair` is a symbol from `src/config/pairs.json` (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
+`keyword` is the visual theme for the pre-generated image.
+Replies, retweets, and quotes are ignored unless a rule opts in.
+`cooldownMinutes` prevents one account from launching repeatedly.
+
+Refresh the pair list from the live site with `npm run extract-pairs`.
+
+## Running
+
+```bash
+npm run probe            # no .env needed: RPC, factory reads, long.xyz API, Privy nonce
+npm run check            # RPC, wallet, factory, long.xyz API, images
+npm run check -- --privy # also exercises the Privy login
+npm run pregenerate      # cache one image per rule keyword
+npm run dry-launch -- --handle elonmusk --text "Cybertruck now comes in pink"
+npm run dev              # connect to the feed (dry-run unless LIVE=true)
+```
+
+`dry-launch` runs the whole pipeline for a synthetic tweet, including IPFS uploads and the prepare-launch call, and stops before sending unless `LIVE=true`.
+Once the dry runs look right, set `LIVE=true` and start `npm run dev`.
+The bot refuses to start live if any startup check fails.
+
+## Layout
+
+```
+src/config     env, rules.yaml loader, pairs.json
+src/feed       j7tracker socket client and payload normalizer
+src/rules      rule matcher
+src/brain      Claude naming and animal check, gpt-image-1 images
+src/long       long.xyz API, Privy session, factory reads, launch orchestrator, chain
+src/guard      dry-run gate, cooldowns, optional global caps
+src/store      persisted state (seen tweets, launches, cooldowns)
+scripts        check, dry-launch, pregenerate-images, extract-pairs
+```
+
+## Notes
+
+- api.long.xyz is behind Cloudflare bot protection that rejects Node's default TLS fingerprint with a 403 HTML page.
+  `src/http.ts` routes long.xyz and Privy calls through an undici agent with a Chrome-like cipher order, which passes.
+  If long.xyz tightens this further, the fallback is to route those calls through a real Chromium via Playwright's request context.
+- Ticker rule: 1 to 15 letters A-Z. Tickers are reserved on-chain for 24 hours after a launch.
+- The token address always ends in `1e18`; long.xyz's backend mines the salt.
+- All long.xyz constants (API URL, public API key, factory address, Privy app id) live in `src/long/constants.ts`.

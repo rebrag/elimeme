@@ -1,0 +1,138 @@
+import { join } from "node:path";
+import { buildApp, runChecks } from "./app.js";
+import { J7Feed } from "./feed/j7tracker.js";
+import { matchTweet } from "./rules/matcher.js";
+import type { TweetEvent } from "./feed/types.js";
+
+async function main(): Promise<void> {
+  const app = await buildApp();
+  const { log, env } = app;
+  log.info(
+    { live: env.LIVE, wallet: app.clients.account.address },
+    env.LIVE ? "LIVE MODE: transactions will be sent" : "dry-run mode",
+  );
+
+  const checks = await runChecks(app, { requirePrivy: true });
+  for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
+  const failed = checks.filter((c) => !c.ok);
+  if (failed.length > 0 && env.LIVE) {
+    log.fatal({ failed: failed.map((f) => f.name) }, "startup checks failed; refusing to start in LIVE mode");
+    process.exit(1);
+  }
+  if (failed.length > 0)
+    log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing in dry-run");
+
+  const feed = new J7Feed(
+    {
+      url: env.J7_SOCKET_URL,
+      jwt: env.J7_JWT,
+      path: process.env["J7_SOCKET_PATH"],
+      tweetEvents: process.env["J7_TWEET_EVENTS"]
+        ?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      captureDir: process.env["J7_CAPTURE"] === "true" ? join("test", "fixtures", "captured") : undefined,
+    },
+    log,
+  );
+
+  let inFlight = 0;
+  feed.on("tweet", (tweet: TweetEvent) => {
+    void handle(tweet);
+  });
+
+  async function handle(tweet: TweetEvent): Promise<void> {
+    if (app.store.hasSeen(tweet.id)) return;
+    app.store.markSeen(tweet.id);
+    const match = matchTweet(tweet, app.rules.rules);
+    if (!match) {
+      log.debug({ id: tweet.id, handle: tweet.authorHandle }, "no rule matched");
+      return;
+    }
+    const { rule } = match;
+    const verdict = app.guard.check(tweet.authorHandle, rule.cooldownMinutes);
+    if (!verdict.ok) {
+      log.warn({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${verdict.reason}`);
+      return;
+    }
+    inFlight += 1;
+    const startedAt = new Date();
+    log.info(
+      {
+        id: tweet.id,
+        handle: tweet.authorHandle,
+        rule: rule.id,
+        pair: rule.pair.symbol,
+        text: tweet.text.slice(0, 140),
+      },
+      "MATCH: launching",
+    );
+    try {
+      const result = await app.launcher.launch(tweet, rule);
+      const finishedAt = new Date();
+      app.store.recordLaunch({
+        tweetId: tweet.id,
+        tweetUrl: tweet.url,
+        handle: tweet.authorHandle,
+        ruleId: rule.id,
+        pairSymbol: rule.pair.symbol,
+        name: result.name,
+        ticker: result.ticker,
+        dryRun: result.dryRun,
+        txHash: result.txHash,
+        tokenAddress: result.tokenAddress,
+        startedAt: startedAt.toISOString(),
+        finishedAt: finishedAt.toISOString(),
+        elapsedMs: finishedAt.getTime() - startedAt.getTime(),
+        error: null,
+      });
+      log.info(
+        { timings: result.timings, feedLagMs: startedAt.getTime() - tweet.receivedAt.getTime() },
+        "launch pipeline done",
+      );
+    } catch (err) {
+      const finishedAt = new Date();
+      log.error({ err: (err as Error).message, id: tweet.id, rule: rule.id }, "launch failed");
+      app.store.recordLaunch({
+        tweetId: tweet.id,
+        tweetUrl: tweet.url,
+        handle: tweet.authorHandle,
+        ruleId: rule.id,
+        pairSymbol: rule.pair.symbol,
+        name: "",
+        ticker: "",
+        dryRun: !env.LIVE,
+        txHash: null,
+        tokenAddress: null,
+        startedAt: startedAt.toISOString(),
+        finishedAt: finishedAt.toISOString(),
+        elapsedMs: finishedAt.getTime() - startedAt.getTime(),
+        error: (err as Error).message,
+      });
+    } finally {
+      inFlight -= 1;
+    }
+  }
+
+  feed.connect();
+
+  // Keep the Privy token warm so a tweet never waits on a refresh.
+  const privyTimer = setInterval(() => {
+    app.privy.getAccessToken().catch((err: Error) => log.warn({ err: err.message }, "privy keep-warm failed"));
+  }, 10 * 60_000);
+
+  const shutdown = async (signal: string) => {
+    log.info({ signal, inFlight }, "shutting down");
+    clearInterval(privyTimer);
+    feed.disconnect();
+    await app.store.flush();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+}
+
+main().catch((err: Error) => {
+  console.error(err);
+  process.exit(1);
+});
