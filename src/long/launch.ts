@@ -164,7 +164,10 @@ export class Launcher {
         log.warn({ err: (err as Error).message }, "tweet image download failed; falling back");
       }
     }
+    // Speed first: a pre-generated image for the rule's keyword is used immediately.
+    // Live generation only happens when nothing is cached (it takes ~15s on gpt-image-1).
     const cachedRule = rule.keyword ? await images.cached(rule.keyword) : undefined;
+    if (cachedRule) return cachedRule;
     if (idea.keyword && images.canGenerate) {
       const live = await images.cached(idea.keyword);
       if (live) return live;
@@ -174,7 +177,6 @@ export class Launcher {
         log.warn({ err: (err as Error).message, keyword: idea.keyword }, "live image generation failed; falling back");
       }
     }
-    if (cachedRule) return cachedRule;
     if (rule.fallbackImage) return images.fromFile(rule.fallbackImage);
     throw new Error(`no image available for rule ${rule.id}: set OPENAI_API_KEY, pre-generate, or add fallbackImage`);
   }
