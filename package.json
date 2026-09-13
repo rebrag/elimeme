@@ -11,9 +11,9 @@
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
     "test": "vitest run",
-    "lint": "eslint src test scripts",
+    "lint": "eslint src test scripts web",
     "format": "prettier --write .",
     "pregenerate": "tsx scripts/pregenerate-images.ts",
     "find-image": "tsx scripts/find-image.ts",
@@ -24,11 +24,17 @@
     "probe": "tsx scripts/probe.ts",
     "gen-wallet": "tsx scripts/gen-wallet.ts",
     "feed-test": "tsx scripts/feed-test.ts",
-    "status": "tsx scripts/status.ts"
+    "status": "tsx scripts/status.ts",
+    "dashboard": "npm run dashboard:build && tsx src/dashboard/main.ts",
+    "dashboard:api": "tsx src/dashboard/main.ts",
+    "dashboard:web": "vite --config web/vite.config.ts",
+    "dashboard:build": "vite build --config web/vite.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",
+    "@hono/node-server": "^2.1.1",
     "dotenv": "^17.4.2",
+    "hono": "^4.13.7",
     "openai": "^7.15.0",
     "pino": "^10.3.1",
     "pino-pretty": "^13.1.3",
@@ -42,11 +48,18 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "eslint": "^10.10.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "prettier": "^3.9.6",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "tsx": "^4.23.13",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.70.0",
+    "vite": "^8.3.0",
     "vitest": "^5.0.0"
   }
 }

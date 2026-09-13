@@ -15,6 +15,25 @@ export const LAUNCH_FACTORY_ADDRESS = "0x1eef016f22a943abc7dd11422edee9d23594210
 export const INTEGRATOR_ADDRESS = "0x92d435C96E63c43E12d6D0AB28f6b0B04072F765" as const;
 export const WRAPPED_NATIVE_TOKEN = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73" as const;
 
+/**
+ * Doppler contracts on Robinhood Chain (from the app.long.xyz bundle's address map, Sept 2026).
+ * Every long.xyz launch so far lives in the DopplerHookInitializer, which is also the pool's hook;
+ * creator fees are claimed with `collectFees(poolId)` on it while the pool status is Locked.
+ */
+export const DOPPLER_HOOK_INITIALIZER_ADDRESS = "0x4e3468951D49f2EEa976eD0D6e75fFCb44a9a544" as const;
+export const AIRLOCK_ADDRESS = "0xeb7C034704eF8Dcd2D32324c1545f62fB4aD0862" as const;
+/** Initializers to probe with `getState(asset)`, in order; the Airlock's `getAssetData` is the fallback. */
+export const INITIALIZER_CANDIDATES = [DOPPLER_HOOK_INITIALIZER_ADDRESS] as const;
+
+/** Token images are re-hosted by long.xyz under the lowercased asset address. */
+export const LONG_TOKEN_IMAGE_BASE = "https://storage.long.xyz/tokens";
+export function longTokenUrl(address: string): string {
+  return `${LONG_APP_ORIGIN}/tokens/${address}`;
+}
+export function longTokenImageUrl(address: string): string {
+  return `${LONG_TOKEN_IMAGE_BASE}/${address.toLowerCase()}.png`;
+}
+
 /** Privy app used by app.long.xyz. */
 export const PRIVY_APP_ID = "cmppfotax00ql0clcbz4vvt4b";
 export const PRIVY_API_URL = "https://auth.privy.io";

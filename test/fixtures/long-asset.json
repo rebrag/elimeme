@@ -1,0 +1,113 @@
+{
+  "result": {
+    "asset_address": "0xd3913e4aced9a4f73cedfb479cefd3db9af31e18",
+    "asset_numeraire_address": "0xf0c4bf4c582cb3836e98394b1d4e7b7281101be8",
+    "asset_creation_timestamp": "2026-09-13T02:00:50.000Z",
+    "asset_current_pool": "auction",
+    "asset_migration_timestamp": null,
+    "asset_categories": [],
+    "asset_status": "stall",
+    "auction_pool": {
+      "pool_current_price": "436577437148",
+      "pool_current_sqrt_price": "52349221468479439767720164",
+      "pool_current_fdv": "436577437148000000000",
+      "pool_current_fdv_usd": "19886102262091400000000",
+      "pool_volume_24h_usd": "3013019729064229144211",
+      "pool_current_liquidity": "657111910644556416497775",
+      "pool_current_tick": -146451,
+      "pool_last_epoch": 0,
+      "pool_current_market_cap": "436577437148000000000",
+      "pool_current_fees_accrued": "0",
+      "pool_current_total_proceeds": "0",
+      "pool_current_total_tokens_sold": "0",
+      "pool_last_epoch_total_tokens_sold": "0",
+      "pool_current_sale_progress_percentage": 0,
+      "pool_config_max_proceeds": "0",
+      "pool_config_min_proceeds": "0",
+      "pool_config_num_tokens_to_sell": "1000000000000000000000000000",
+      "pool_id": "0xa45e7fec314e3831eef6fdd7f12c1efb124287fc59b894666e85cca6af4fc2b5",
+      "pool_address": "0x4e3468951d49f2eea976ed0d6e75ffcb44a9a544",
+      "pool_config_starting_time": "0",
+      "pool_config_ending_time": "0",
+      "pool_migration_timestamp": null,
+      "pool_type": "v4_rehype",
+      "pool_market_data": {
+        "pool_liquidity": "19",
+        "pool_market_cap": "20043.7956055",
+        "pool_price": "2.00437956055e-5",
+        "pool_price_scale": "10000000000000000",
+        "pool_price_change_24h": "0.0015890205849894228",
+        "pool_volume_change_24h": "1",
+        "pool_volume_usd_24h": "3059"
+      },
+      "base_token": {
+        "token_address": "0xd3913e4aced9a4f73cedfb479cefd3db9af31e18",
+        "token_name": "RIA26",
+        "token_description": "Launched the moment @roblox tweeted. https://twitter.com/Roblox/status/2098954989926584345",
+        "token_symbol": "RIA",
+        "token_decimals": 18,
+        "token_uri_data": {
+          "name": "RIA26",
+          "description": "Launched the moment @roblox tweeted. https://twitter.com/Roblox/status/2098954989926584345",
+          "image_hash": "ipfs://bafybeibqwxb6ozyj76ixurrpt2ic3xc4iv26tspag2fihexpzwz4wwzcva",
+          "fee_receiver": "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F",
+          "social_links": [
+            {
+              "label": "X",
+              "url": "https://twitter.com/Roblox/status/2098954989926584345"
+            }
+          ],
+          "vesting_recipients": [
+            {
+              "address": "0x0000000000000000000000000000000000000000",
+              "amount": "0"
+            }
+          ]
+        },
+        "token_image_public_url": "https://storage.long.xyz/tokens/0xd3913e4aced9a4f73cedfb479cefd3db9af31e18.png",
+        "token_creator_address": "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F",
+        "token_fee_receiver_address": "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F",
+        "token_vesting_recipient_addresses": ["0x0000000000000000000000000000000000000000"]
+      }
+    },
+    "graduation_pool": {
+      "pool_current_price": "0",
+      "pool_current_sqrt_price": "0",
+      "pool_current_fdv": "0",
+      "pool_current_liquidity": "0",
+      "pool_current_tick": 0,
+      "pool_current_market_cap": "0",
+      "pool_address": "0xdeaDDeADDEaDdeaDdEAddEADDEAdDeadDEADDEaD",
+      "pool_migration_timestamp": null,
+      "pool_type": "v2",
+      "pool_market_data": null,
+      "base_token": {
+        "token_address": "0x2a3df857385e4f73091c5c7217d4d6c91f231e18",
+        "token_name": "Dickdog",
+        "token_description": "",
+        "token_symbol": "DICKDOG",
+        "token_decimals": 18,
+        "token_uri_data": {
+          "name": "Dickdog",
+          "description": "",
+          "image_hash": "ipfs://bafybeig5ohcnwdqwp6dqdnidbewzlj3kcvmx3k4ixphvxuqbe6c72psrka",
+          "fee_receiver": "0xa61219620f0A73dBDEc7bEF61f1f767fDBc6AcC4",
+          "social_links": [],
+          "vesting_recipients": [
+            {
+              "address": "0x0000000000000000000000000000000000000000",
+              "amount": "0"
+            }
+          ]
+        },
+        "token_image_public_url": "https://storage.long.xyz/tokens/0x2a3df857385e4f73091c5c7217d4d6c91f231e18.jpg",
+        "token_creator_address": "0xa61219620f0A73dBDEc7bEF61f1f767fDBc6AcC4",
+        "token_fee_receiver_address": "0xa61219620f0A73dBDEc7bEF61f1f767fDBc6AcC4",
+        "token_vesting_recipient_addresses": ["0x0000000000000000000000000000000000000000"],
+        "integrator_address": "0x92d435C96E63c43E12d6D0AB28f6b0B04072F765"
+      }
+    },
+    "builder_coin": null,
+    "product_coin": null
+  }
+}

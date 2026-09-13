@@ -1,0 +1,11 @@
+{
+  "result": {
+    "available": true,
+    "claimed_fees0": "0",
+    "claimed_fees1": "0",
+    "unclaimed_fees0": "0",
+    "unclaimed_fees1": "0",
+    "claimed_usd_scaled": "0",
+    "unclaimed_usd_scaled": "0"
+  }
+}

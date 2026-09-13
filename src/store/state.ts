@@ -20,7 +20,7 @@ const LaunchRecordSchema = z.object({
 });
 export type LaunchRecord = z.infer<typeof LaunchRecordSchema>;
 
-const StateSchema = z.object({
+export const StateSchema = z.object({
   version: z.literal(1),
   seenTweetIds: z.array(z.string()),
   lastLaunchByHandle: z.record(z.string(), z.string()),
@@ -31,6 +31,25 @@ export type State = z.infer<typeof StateSchema>;
 
 const MAX_SEEN = 5000;
 const MAX_LAUNCHES = 1000;
+
+export function stateFile(dir: string): string {
+  return join(dir, "state.json");
+}
+
+/**
+ * Read-only view of the bot's state file for other processes (the dashboard).
+ * Never creates the directory or the file; a missing file reads as an empty state, a malformed one throws.
+ */
+export async function readState(dir: string): Promise<State> {
+  try {
+    return StateSchema.parse(JSON.parse(await readFile(stateFile(dir), "utf8")));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { version: 1, seenTweetIds: [], lastLaunchByHandle: {}, lastLaunchByRule: {}, launches: [] };
+    }
+    throw err;
+  }
+}
 
 export class StateStore {
   private state: State = { version: 1, seenTweetIds: [], lastLaunchByHandle: {}, lastLaunchByRule: {}, launches: [] };

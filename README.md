@@ -138,6 +138,34 @@ On Windows a multi-line `--text` is cut at the first newline, so pass long posts
 Once the dry runs look right, set `LIVE=true` and start `npm run dev`.
 The bot refuses to start live if any startup check fails.
 
+## Dashboard
+
+A local web page for the hot wallet: balance, creator-fee income, gas spent, net P&L, one card per launched token, and a Claim button that collects the token's creator fees.
+
+```bash
+npm run dashboard        # build the UI, then serve it at http://127.0.0.1:4780
+npm run dashboard:api    # API only; pair with the next line while working on the UI
+npm run dashboard:web    # Vite dev server with hot reload at http://127.0.0.1:5173, proxying /api to :4780
+```
+
+The server reads the same `.env` as the bot (it needs the hot wallet key, the RPC URL and `STATE_DIR`), binds 127.0.0.1 only, and never sends the key to the browser.
+It only reads the bot's `state.json`; its own data (claim history, cached gas receipts, the last ETH price) lives in `STATE_DIR/dashboard.json`, so it can run next to a live bot.
+`DASHBOARD_PORT` changes the port.
+
+What the tiles mean:
+
+- Net P&L: claimable fees + current value of tokens held from launches - gas paid for launches and claims. Claimed fees are not added again because they already sit in the wallet as holdings. Blank until an ETH price and the token prices are known.
+- Claimable and claimed fees: the creator share of swap fees, per long.xyz's fee index, in USD.
+- Holdings: launched tokens and paired stock tokens sitting in the wallet (fees are paid out in both), priced from long.xyz pool data.
+- Gas spent: from the transaction receipts, converted with a CoinGecko ETH price that is cached for five minutes.
+
+Each token card shows the ticker, logo, name and pair, the market snapshot from long.xyz, links to the trigger tweet, the long.xyz token page and the launch transaction, and the fee balances.
+Hovering the tweet link previews the post itself (author, text, first picture); the server fetches each trigger tweet once through X's public embed endpoint and keeps it in `dashboard.json`.
+The "Sort by" control above the grid orders the cards by launch time, ticker, name, pair, account, price, 24h change, market cap, 24h volume, claimable or claimed fees, holding value or launch gas, in either direction; the choice is remembered in the browser.
+Claim sends `collectFees(poolId)` on the token's Doppler initializer from the hot wallet after a dry run confirms the payout; it pays out in the launched token plus the paired stock token.
+long.xyz's fee index is asked to refresh a few seconds after the transaction confirms, so the card updates on its own.
+Claims only work while the pool is in its locked phase; a migrated pool shows a readable error instead.
+
 ## Layout
 
 ```
@@ -148,6 +176,8 @@ src/brain      Claude naming and animal check, gpt-image-1 images, gmgn logo reu
 src/long       long.xyz API, Privy session, factory reads, launch orchestrator, chain
 src/guard      dry-run gate, cooldowns, optional global caps
 src/store      persisted state (seen tweets, launches, cooldowns)
+src/dashboard  local dashboard API: portfolio aggregation, P&L math, fee claims, its own store
+web            React dashboard (Vite); built into web/dist and served by the dashboard API
 scripts        check, dry-launch, pregenerate-images, find-image, extract-pairs
 ```
 

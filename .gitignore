@@ -5,3 +5,4 @@ cache/
 state/
 *.log
 test/fixtures/captured/
+web/dist/
