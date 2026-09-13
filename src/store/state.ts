@@ -24,6 +24,7 @@ const StateSchema = z.object({
   version: z.literal(1),
   seenTweetIds: z.array(z.string()),
   lastLaunchByHandle: z.record(z.string(), z.string()),
+  lastLaunchByRule: z.record(z.string(), z.string()).default({}),
   launches: z.array(LaunchRecordSchema),
 });
 export type State = z.infer<typeof StateSchema>;
@@ -32,7 +33,7 @@ const MAX_SEEN = 5000;
 const MAX_LAUNCHES = 1000;
 
 export class StateStore {
-  private state: State = { version: 1, seenTweetIds: [], lastLaunchByHandle: {}, launches: [] };
+  private state: State = { version: 1, seenTweetIds: [], lastLaunchByHandle: {}, lastLaunchByRule: {}, launches: [] };
   private seen = new Set<string>();
   private writing: Promise<void> = Promise.resolve();
 
@@ -73,12 +74,20 @@ export class StateStore {
     return iso ? new Date(iso) : undefined;
   }
 
+  lastRuleLaunchAt(ruleId: string): Date | undefined {
+    const iso = this.state.lastLaunchByRule[ruleId];
+    return iso ? new Date(iso) : undefined;
+  }
+
   recordLaunch(record: LaunchRecord): void {
     this.state.launches.push(record);
     if (this.state.launches.length > MAX_LAUNCHES) {
       this.state.launches.splice(0, this.state.launches.length - MAX_LAUNCHES);
     }
-    if (!record.error) this.state.lastLaunchByHandle[record.handle.toLowerCase()] = record.finishedAt;
+    if (!record.error) {
+      this.state.lastLaunchByHandle[record.handle.toLowerCase()] = record.finishedAt;
+      this.state.lastLaunchByRule[record.ruleId] = record.finishedAt;
+    }
     this.scheduleWrite();
   }
 

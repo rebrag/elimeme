@@ -17,6 +17,7 @@ const BaseRule = z.object({
   /** Path to a fallback image (png/jpg) used when generation is unavailable. */
   fallbackImage: z.string().min(1).optional(),
   cooldownMinutes: z.number().positive().optional(),
+  ruleCooldownMinutes: z.number().nonnegative().optional(),
   includeReplies: z.boolean().optional(),
   includeRetweets: z.boolean().optional(),
   includeQuotes: z.boolean().optional(),
@@ -36,6 +37,7 @@ const KeywordRule = BaseRule.extend({
 
 const DefaultsSchema = z.object({
   cooldownMinutes: z.number().positive().default(10),
+  ruleCooldownMinutes: z.number().nonnegative().default(30),
   includeReplies: z.boolean().default(false),
   includeRetweets: z.boolean().default(false),
   includeQuotes: z.boolean().default(false),
@@ -61,6 +63,7 @@ export interface ResolvedRule {
   keyword: string | undefined;
   fallbackImage: string | undefined;
   cooldownMinutes: number;
+  ruleCooldownMinutes: number;
   includeReplies: boolean;
   includeRetweets: boolean;
   includeQuotes: boolean;
@@ -97,6 +100,7 @@ export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
       keyword: r.keyword ?? (r.type === "account" ? pair.name : undefined),
       fallbackImage: r.fallbackImage,
       cooldownMinutes: r.cooldownMinutes ?? parsed.defaults.cooldownMinutes,
+      ruleCooldownMinutes: r.ruleCooldownMinutes ?? parsed.defaults.ruleCooldownMinutes,
       includeReplies: r.includeReplies ?? parsed.defaults.includeReplies,
       includeRetweets: r.includeRetweets ?? parsed.defaults.includeRetweets,
       includeQuotes: r.includeQuotes ?? parsed.defaults.includeQuotes,

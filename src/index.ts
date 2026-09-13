@@ -1,12 +1,47 @@
 import { join } from "node:path";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { buildApp, runChecks } from "./app.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
 import type { TweetEvent } from "./feed/types.js";
 
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Refuses to start if another bot process holds the lock; two instances would double-launch. */
+function acquireLock(stateDir: string): () => void {
+  mkdirSync(stateDir, { recursive: true });
+  const file = join(stateDir, "bot.lock");
+  try {
+    const other = Number(readFileSync(file, "utf8").trim());
+    if (Number.isInteger(other) && other !== process.pid && isAlive(other)) {
+      console.error(`another bot instance is running (pid ${other}); stop it first or delete ${file}`);
+      process.exit(1);
+    }
+  } catch {
+    /* no lock file */
+  }
+  writeFileSync(file, String(process.pid), "utf8");
+  return () => {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* already gone */
+    }
+  };
+}
+
 async function main(): Promise<void> {
   const app = await buildApp();
   const { log, env } = app;
+  const releaseLock = acquireLock(env.STATE_DIR);
+  process.on("exit", releaseLock);
   log.info(
     { live: env.LIVE, wallet: app.clients.account.address },
     env.LIVE ? "LIVE MODE: transactions will be sent" : "dry-run mode",
@@ -61,7 +96,12 @@ async function main(): Promise<void> {
       return;
     }
     const { rule } = match;
-    const verdict = app.guard.check(tweet.authorHandle, rule.cooldownMinutes);
+    const verdict = app.guard.check({
+      handle: tweet.authorHandle,
+      ruleId: rule.id,
+      cooldownMinutes: rule.cooldownMinutes,
+      ruleCooldownMinutes: rule.ruleCooldownMinutes,
+    });
     if (!verdict.ok) {
       log.warn({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${verdict.reason}`);
       return;

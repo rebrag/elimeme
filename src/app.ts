@@ -45,6 +45,7 @@ export async function buildApp(): Promise<App> {
     {
       live: env.LIVE,
       cooldownMinutes: rules.defaults.cooldownMinutes,
+      ruleCooldownMinutes: rules.defaults.ruleCooldownMinutes,
       maxPerHour: rules.defaults.maxPerHour,
       maxPerDay: rules.defaults.maxPerDay,
     },

@@ -1,40 +1,35 @@
 # Watch rules. First match wins, so order = priority.
 # pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
-# keyword: theme for the pre-generated image and a hint for naming.
+# keyword: theme for the pre-generated image and a hint for naming (reuse keywords to reuse images).
 #
-# Account rules fire only on original posts from that exact handle (no replies, retweets, or quotes).
-# Keyword rules without a `handles:` list would fire for ANY tracked account, so none are used here.
-# Every handle below is confirmed to be in the j7tracker tracked list (the feed only carries tracked accounts).
+# Two kinds of rule:
+#   account: fires on posts from that exact handle.
+#   keyword: fires when the tweet text matches `pattern` (case-insensitive regex). Without `handles:` it applies to
+#            EVERY tracked account, which in this feed means mostly news outlets, so mentions fire often.
+# Cooldowns: `cooldownMinutes` is per author handle, `ruleCooldownMinutes` is per rule (one coin per topic per window).
+# Caps: `maxPerHour` / `maxPerDay` are hard ceilings across everything.
 defaults:
   cooldownMinutes: 10
+  ruleCooldownMinutes: 30
   includeReplies: false
   includeRetweets: false
   includeQuotes: false
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
-  # Hard ceilings across all rules; raise once you trust the behavior.
   maxPerHour: 6
   maxPerDay: 20
 
 rules:
-  # Tesla / SpaceX
-  - { type: account, handle: elonmusk, pair: TSLA, keyword: Tesla Cybertruck }
+  # ---- Direct accounts (highest priority) ----
+  - { type: account, handle: elonmusk, pair: TSLA, keyword: Tesla Cybertruck, includeReplies: true, ruleCooldownMinutes: 10 }
   - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck }
   - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
-
-  # Nvidia
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU }
-
-  # OpenAI (paired with long.xyz's OPENAI vault token)
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
   - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot }
-
-  # Anthropic (paired with long.xyz's ANTHROPIC vault token)
   - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: claudeai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: darioamodei, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
-
-  # Big tech
   - { type: account, handle: tim_cook, pair: AAPL, keyword: shiny apple }
   - { type: account, handle: apple, pair: AAPL, keyword: shiny apple }
   - { type: account, handle: amazon, pair: AMZN, keyword: smiling delivery box }
@@ -51,14 +46,29 @@ rules:
   - { type: account, handle: roblox, pair: RBLX, keyword: blocky game avatar }
   - { type: account, handle: figma, pair: FIG, keyword: design cursor and shapes }
   - { type: account, handle: palantirtech, pair: PLTR, keyword: glowing crystal ball of data }
-
-  # Finance / crypto-adjacent stocks
   - { type: account, handle: coinbase, pair: COIN, keyword: blue crypto coin }
   - { type: account, handle: brian_armstrong, pair: COIN, keyword: blue crypto coin }
   - { type: account, handle: saylor, pair: MSTR, keyword: laser eyes bitcoin }
   - { type: account, handle: strategy, pair: MSTR, keyword: laser eyes bitcoin }
   - { type: account, handle: gamestop, pair: GME, keyword: retro game controller }
   - { type: account, handle: ryancohen, pair: GME, keyword: retro game controller }
-
-  # Politics
   - { type: account, handle: realdonaldtrump, pair: DJT, keyword: patriotic bald eagle }
+
+  # ---- Company mentions from any tracked account (news outlets etc.) ----
+  # Ambiguous words (meta, intel, oracle, alphabet) are deliberately avoided.
+  - { type: keyword, id: mention-tesla, pattern: "\\b(tesla|cybertruck|elon musk|musk)\\b", pair: TSLA, keyword: Tesla Cybertruck }
+  - { type: keyword, id: mention-spacex, pattern: "\\b(spacex|starship|starlink)\\b", pair: SPCX, keyword: SpaceX Starship rocket }
+  - { type: keyword, id: mention-nvidia, pattern: "\\b(nvidia|nvda|jensen huang)\\b", pair: NVDA, keyword: Nvidia GPU }
+  - { type: keyword, id: mention-openai, pattern: "\\b(openai|chatgpt|sam altman|gpt-?[0-9])\\b", pair: OPENAIx1L, keyword: friendly AI robot }
+  - { type: keyword, id: mention-anthropic, pattern: "\\b(anthropic|claude ai|claude code|dario amodei)\\b", pair: ANTHROPICx1L, keyword: wise AI assistant orb }
+  - { type: keyword, id: mention-apple, pattern: "\\b(apple|iphone|tim cook|ipad|macbook)\\b", pair: AAPL, keyword: shiny apple }
+  - { type: keyword, id: mention-amazon, pattern: "\\b(amazon|bezos|aws)\\b", pair: AMZN, keyword: smiling delivery box }
+  - { type: keyword, id: mention-google, pattern: "\\b(google|youtube|sundar pichai|deepmind)\\b", pair: GOOGL, keyword: colorful search magnifying glass }
+  - { type: keyword, id: mention-meta, pattern: "\\b(zuckerberg|instagram|facebook|meta platforms)\\b", pair: META, keyword: VR headset }
+  - { type: keyword, id: mention-microsoft, pattern: "\\b(microsoft|satya nadella|xbox|copilot)\\b", pair: MSFT, keyword: four-color window }
+  - { type: keyword, id: mention-netflix, pattern: "\\bnetflix\\b", pair: NFLX, keyword: popcorn and remote }
+  - { type: keyword, id: mention-palantir, pattern: "\\bpalantir\\b", pair: PLTR, keyword: glowing crystal ball of data }
+  - { type: keyword, id: mention-coinbase, pattern: "\\bcoinbase\\b", pair: COIN, keyword: blue crypto coin }
+  - { type: keyword, id: mention-bitcoin, pattern: "\\b(bitcoin|btc|saylor|microstrategy)\\b", pair: MSTR, keyword: laser eyes bitcoin }
+  - { type: keyword, id: mention-gamestop, pattern: "\\b(gamestop|gme)\\b", pair: GME, keyword: retro game controller }
+  - { type: keyword, id: mention-trump, pattern: "\\b(trump|truth social|maga)\\b", pair: DJT, keyword: patriotic bald eagle }
