@@ -3,7 +3,7 @@ import { join } from "node:path";
 import OpenAI, { toFile } from "openai";
 import type { Logger } from "../logger.js";
 
-export type ImageSource = "tweet" | "generated" | "remixed" | "cached" | "fallback" | "reused";
+export type ImageSource = "tweet" | "generated" | "remixed" | "cached" | "fallback";
 
 export interface ImageBytes {
   bytes: Uint8Array;
@@ -18,15 +18,6 @@ export function slug(s: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
-}
-
-export function extensionFor(mime: string): "png" | "gif" | "webp" | "jpg" {
-  return mime.includes("png") ? "png" : mime.includes("gif") ? "gif" : mime.includes("webp") ? "webp" : "jpg";
-}
-
-export async function saveImage(path: string, bytes: Uint8Array): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, bytes);
 }
 
 const STYLE =
@@ -98,7 +89,7 @@ export class ImageService {
       const res = await this.fetchImpl(url, { signal: ctrl.signal });
       if (!res.ok) throw new Error(`image download ${res.status}`);
       const mime = res.headers.get("content-type")?.split(";")[0] ?? "image/jpeg";
-      const ext = extensionFor(mime);
+      const ext = mime.includes("png") ? "png" : mime.includes("gif") ? "gif" : mime.includes("webp") ? "webp" : "jpg";
       const bytes = new Uint8Array(await res.arrayBuffer());
       return { bytes, mime, filename: `tweet.${ext}`, source: "tweet" };
     } finally {
@@ -109,14 +100,14 @@ export class ImageService {
   /** Generates and caches an image for the keyword. Throws if no OpenAI key or on timeout. */
   async generate(keyword: string, pairName: string, timeoutMs = 60_000): Promise<ImageBytes> {
     const bytes = await this.render(imagePrompt(keyword, pairName), timeoutMs, { keyword });
-    await saveImage(this.cachePath(keyword), bytes);
+    await this.save(this.cachePath(keyword), bytes);
     return { bytes, mime: "image/png", filename: `${slug(keyword)}.png`, source: "generated" };
   }
 
   /** A one-off picture for this tweet from the coin idea's scene. */
   async generateFresh(scene: string, pairName: string, tweetId: string, timeoutMs: number): Promise<ImageBytes> {
     const bytes = await this.render(scenePrompt(scene, pairName), timeoutMs, { tweetId });
-    await saveImage(this.generatedPath(tweetId), bytes);
+    await this.save(this.generatedPath(tweetId), bytes);
     return { bytes, mime: "image/png", filename: `${slug(tweetId)}.png`, source: "generated" };
   }
 
@@ -138,7 +129,7 @@ export class ImageService {
     const b64 = res.data?.[0]?.b64_json;
     if (!b64) throw new Error("image remix returned no data");
     const bytes = Buffer.from(b64, "base64");
-    await saveImage(this.generatedPath(tweetId), bytes);
+    await this.save(this.generatedPath(tweetId), bytes);
     this.log.info({ tweetId, ms: Date.now() - started, bytes: bytes.length }, "image remixed from reference");
     return { bytes, mime: "image/png", filename: `${slug(tweetId)}.png`, source: "remixed" };
   }
@@ -169,5 +160,10 @@ export class ImageService {
     const bytes = Buffer.from(b64, "base64");
     this.log.info({ ...ctx, ms: Date.now() - started, bytes: bytes.length }, "image generated");
     return bytes;
+  }
+
+  private async save(path: string, bytes: Buffer): Promise<void> {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, bytes);
   }
 }

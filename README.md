@@ -102,12 +102,6 @@ Per-rule gates and image policy:
 - `image: cached` (default) uses the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 - `image: generate` makes a fresh gpt-image-1 picture per tweet: the tweet's own picture (or the parent post's) redrawn as a logo when there is one, otherwise the scene Claude describes for the coin. The cache is never reused; each picture is kept under `cache/images/generated/`.
 - `image: tweet` uses the tweet's own image as posted.
-- `image: reuse` copies the logo of an existing coin with the same name, the way a trader would from gmgn.ai's search bar.
-  gmgn re-hosts every launchpad's token pictures, so one search covers pump.fun, bonk, four.meme and earlier long.xyz launches.
-  Among name matches the coin with the highest all-time-high market cap wins, and it must have reached `REUSE_MIN_ATH_MCAP` (default $25k) to count as proven.
-  The search plus download share `REUSE_IMAGE_TIMEOUT_MS` (about half a second in practice, 5s cap); on a miss the rule falls back like `cached`.
-  Each reused picture is kept under `cache/images/reused/`.
-  `npm run find-image -- "Jensen Huang"` shows what a rule would pick for a name.
 
 Replies and quotes carry only the parent post's id in the feed.
 The launcher fetches the parent's text and pictures through X's public embed endpoint (about a second, best effort) so a reply like "Yes" is named after the exchange rather than the word.
@@ -121,7 +115,6 @@ npm run probe            # no .env needed: RPC, factory reads, long.xyz API, Pri
 npm run check            # RPC, wallet, factory, long.xyz API, images
 npm run check -- --privy # also exercises the Privy login
 npm run pregenerate      # cache one image per rule keyword
-npm run find-image -- "Jensen Huang" --all   # which existing gmgn coin's logo an `image: reuse` rule would copy
 npm run dry-launch -- --handle elonmusk --text "Cybertruck now comes in pink"
 npm run dry-launch -- --handle elonmusk --text "Yes" --parent 2098858181510259151   # a reply; the parent is looked up
 npm run dry-launch -- --handle realdonaldtrump --text "..." --image https://pbs.twimg.com/media/....jpg
@@ -142,11 +135,11 @@ The bot refuses to start live if any startup check fails.
 src/config     env, rules.yaml loader, pairs.json
 src/feed       j7tracker socket client and payload normalizer
 src/rules      rule matcher
-src/brain      Claude naming and animal check, gpt-image-1 images, gmgn logo reuse
+src/brain      Claude naming and animal check, gpt-image-1 images
 src/long       long.xyz API, Privy session, factory reads, launch orchestrator, chain
 src/guard      dry-run gate, cooldowns, optional global caps
 src/store      persisted state (seen tweets, launches, cooldowns)
-scripts        check, dry-launch, pregenerate-images, find-image, extract-pairs
+scripts        check, dry-launch, name-probe, pregenerate-images, extract-pairs
 ```
 
 ## Notes
@@ -154,8 +147,6 @@ scripts        check, dry-launch, pregenerate-images, find-image, extract-pairs
 - api.long.xyz is behind Cloudflare bot protection that rejects Node's default TLS fingerprint with a 403 HTML page.
   `src/http.ts` routes long.xyz and Privy calls through an undici agent with a Chrome-like cipher order, which passes.
   If long.xyz tightens this further, the fallback is to route those calls through a real Chromium via Playwright's request context.
-- gmgn.ai is behind the same kind of Cloudflare protection, and `image: reuse` calls the endpoint its web app uses (`gmgn.ai/vas/api/v1/search_v3`) through that same agent.
-  If that endpoint closes, the official `openapi.gmgn.ai` (`X-APIKEY`, key from gmgn.ai/ai) or DexScreener's open search (`api.dexscreener.com/latest/dex/search`, images for a minority of tokens) are the fallbacks.
 - Ticker rule: 1 to 15 letters A-Z. Tickers are reserved on-chain for 24 hours after a launch.
 - The token address always ends in `1e18`; long.xyz's backend mines the salt.
 - All long.xyz constants (API URL, public API key, factory address, Privy app id) live in `src/long/constants.ts`.

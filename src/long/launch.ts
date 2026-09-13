@@ -5,7 +5,6 @@ import type { PrivySession } from "./privy.js";
 import { pickTicker, type TickerReader } from "./factory.js";
 import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
-import type { LogoFinder } from "../brain/reuse.js";
 import type { ResolvedRule } from "../config/rules.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
@@ -19,7 +18,6 @@ export interface LaunchDeps {
   factory: TickerReader;
   brain: CoinNamer;
   images: ImageService;
-  reuse: LogoFinder;
   parents: ParentFetcher;
   log: Logger;
   live: boolean;
@@ -206,7 +204,6 @@ export class Launcher {
    *   tweet     the tweet's own picture
    *   generate  redraw the tweet's (or parent post's) picture into a logo, else draw the idea's scene from scratch
    *   cached    the tweet's picture if it shows an animal
-   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name
    * then the pre-generated keyword picture, an opportunistic keyword generation (not for `generate`, which
    * already tried), and finally the rule's fallback file.
    */
@@ -217,7 +214,7 @@ export class Launcher {
     tweetPicture: ImageBytes | undefined,
     check: ImageCheck,
   ): Promise<ImageBytes> {
-    const { images, reuse, log } = this.d;
+    const { images, log } = this.d;
     const warn = (what: string, err: unknown) =>
       log.warn({ err: (err as Error).message, mode: rule.image }, `${what}; falling back`);
 
@@ -239,9 +236,6 @@ export class Launcher {
       } catch (err) {
         warn("image generation failed", err);
       }
-    } else if (rule.image === "reuse") {
-      const reused = await reuse.findLogo(idea, tweet.id);
-      if (reused) return reused;
     } else if (check.isAnimal && tweetPicture) {
       return tweetPicture;
     }

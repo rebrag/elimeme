@@ -27,13 +27,11 @@ const cfg = resolveRules(
         image: "generate",
       },
       { type: "account", handle: "tesla", pair: "TSLA", keyword: "cybertruck" },
-      { type: "account", handle: "nvidia", pair: "TSLA", keyword: "gpu", image: "reuse" },
     ],
   },
   pairs,
 );
-const [trump, elon, tesla, nvidia] = cfg.rules as [
-  (typeof cfg.rules)[number],
+const [trump, elon, tesla] = cfg.rules as [
   (typeof cfg.rules)[number],
   (typeof cfg.rules)[number],
   (typeof cfg.rules)[number],
@@ -90,7 +88,6 @@ function harness(opts: {
   remixFails?: boolean;
   parent?: ParentTweet;
   canGenerate?: boolean;
-  reuseMiss?: boolean;
 }): Harness {
   const calls: string[] = [];
   const namedTweets: TweetEvent[] = [];
@@ -142,12 +139,6 @@ function harness(opts: {
     factory: { availability: (t: string[]) => Promise.resolve(new Map(t.map((x) => [x, true]))) },
     brain,
     images,
-    reuse: {
-      findLogo: (i: CoinIdea, tweetId: string) => {
-        calls.push(`reuse:${tweetId}:${i.name}`);
-        return Promise.resolve(opts.reuseMiss ? undefined : bytes("reused", "1.webp"));
-      },
-    },
     parents: {
       fetch: (id: string) => {
         calls.push(`parent:${id}`);
@@ -224,31 +215,5 @@ describe("Launcher image policy", () => {
     const r = await plain.launcher.launch(tweet({}), tesla);
     expect(r.imageSource).toBe("cached");
     expect(plain.calls).toEqual(["coinIdea", "cached:cybertruck"]);
-  });
-
-  it("copies an existing gmgn logo on a reuse rule", async () => {
-    const h = harness({});
-    const r = await h.launcher.launch(tweet({ authorHandle: "nvidia" }), nvidia);
-    expect(r.imageSource).toBe("reused");
-    expect(h.calls).toEqual(["coinIdea", "reuse:1:Out Of This World"]);
-  });
-
-  it("falls back to the cached keyword picture when nothing on gmgn matches", async () => {
-    const h = harness({ reuseMiss: true });
-    const r = await h.launcher.launch(tweet({ authorHandle: "nvidia" }), nvidia);
-    expect(r.imageSource).toBe("cached");
-    expect(h.calls).toEqual(["coinIdea", "reuse:1:Out Of This World", "cached:gpu"]);
-  });
-
-  it("never spends a vision call or takes the animal shortcut on a reuse rule", async () => {
-    const h = harness({ check: { isAnimal: true, animal: "dog", isMeme: false } });
-    const t = tweet({ authorHandle: "nvidia", mediaUrls: ["https://pbs.twimg.com/media/dog.jpg"] });
-    const r = await h.launcher.launch(t, nvidia);
-    expect(r.imageSource).toBe("reused");
-    expect(h.calls).toEqual([
-      "download:https://pbs.twimg.com/media/dog.jpg",
-      "coinIdea",
-      "reuse:1:Out Of This World",
-    ]);
   });
 });

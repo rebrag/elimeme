@@ -9,7 +9,6 @@ import { LaunchFactory } from "./long/factory.js";
 import { Launcher } from "./long/launch.js";
 import { Brain } from "./brain/claude.js";
 import { ImageService } from "./brain/images.js";
-import { GmgnLogoFinder, GMGN_SEARCH_URL } from "./brain/reuse.js";
 import { SyndicationParentFetcher } from "./feed/parent.js";
 import { StateStore } from "./store/state.js";
 import { Guard } from "./guard/limits.js";
@@ -24,7 +23,6 @@ export interface App {
   factory: LaunchFactory;
   brain: Brain;
   images: ImageService;
-  reuse: GmgnLogoFinder;
   store: StateStore;
   guard: Guard;
   launcher: Launcher;
@@ -42,7 +40,6 @@ export async function buildApp(): Promise<App> {
   const factory = new LaunchFactory(clients.publicClient);
   const brain = new Brain(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL);
   const images = new ImageService(env.CACHE_DIR, log, env.OPENAI_API_KEY, env.IMAGE_MODEL);
-  const reuse = new GmgnLogoFinder(env.CACHE_DIR, log, env.REUSE_MIN_ATH_MCAP, env.REUSE_IMAGE_TIMEOUT_MS);
   const store = new StateStore(env.STATE_DIR);
   await store.load();
   const guard = new Guard(
@@ -62,14 +59,13 @@ export async function buildApp(): Promise<App> {
     factory,
     brain,
     images,
-    reuse,
     parents: new SyndicationParentFetcher(log),
     log,
     live: env.LIVE,
     liveImageTimeoutMs: env.LIVE_IMAGE_TIMEOUT_MS,
     generateImageTimeoutMs: env.IMAGE_GENERATE_TIMEOUT_MS,
   });
-  return { env, rules, clients, api, privy, factory, brain, images, reuse, store, guard, launcher, log };
+  return { env, rules, clients, api, privy, factory, brain, images, store, guard, launcher, log };
 }
 
 export interface CheckResult {
@@ -140,7 +136,6 @@ export async function runChecks(app: App, opts: { requirePrivy: boolean }): Prom
     if (r.keyword && !(await app.images.cached(r.keyword)) && !r.fallbackImage) missingImages.push(r.id);
   }
   const generating = app.rules.rules.filter((r) => r.image === "generate").map((r) => r.id);
-  const reusing = app.rules.rules.filter((r) => r.image === "reuse").map((r) => r.id);
   const problems: string[] = [];
   if (missingImages.length > 0) {
     problems.push(
@@ -155,17 +150,8 @@ export async function runChecks(app: App, opts: { requirePrivy: boolean }): Prom
     (missingImages.length === 0 || app.images.canGenerate) && (generating.length === 0 || app.images.canGenerate),
     problems.length > 0
       ? problems.join("; ")
-      : `all rule images cached${generating.length > 0 ? `; fresh image per tweet for: ${generating.join(", ")}` : ""}${reusing.length > 0 ? `; logo reused from gmgn for: ${reusing.join(", ")}` : ""}`,
+      : `all rule images cached${generating.length > 0 ? `; fresh image per tweet for: ${generating.join(", ")}` : ""}`,
   );
-
-  if (reusing.length > 0) {
-    try {
-      const coins = await app.reuse.search("bitcoin");
-      push("gmgn", coins.length > 0, `GET ${GMGN_SEARCH_URL} -> ${coins.length} coins`);
-    } catch (err) {
-      push("gmgn", false, (err as Error).message);
-    }
-  }
 
   return out;
 }

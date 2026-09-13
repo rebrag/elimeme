@@ -10,13 +10,11 @@
 # Per-rule gates:
 #   requireImage: true   only fire when the tweet carries an image.
 #   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
-#   image: cached | generate | tweet | reuse
+#   image: cached | generate | tweet
 #     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 #     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
 #              logo when there is one, else drawn from the coin idea. Never reuses cache/images.
 #     tweet    the tweet's own image, as posted.
-#     reuse    the logo of an existing gmgn.ai coin with the same name, the one with the highest all-time-high market
-#              cap (at least REUSE_MIN_ATH_MCAP); then the same fallbacks as cached. No generation on the launch path.
 # Cooldowns: `cooldownMinutes` is per author handle, `ruleCooldownMinutes` is per rule (one coin per topic per window).
 # Caps: `maxPerHour` / `maxPerDay` are hard ceilings across everything.
 defaults:
@@ -66,7 +64,7 @@ rules:
   - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck }
   - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
-  - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
+  - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
   - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot }
   - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }

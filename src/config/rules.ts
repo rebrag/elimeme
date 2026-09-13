@@ -32,13 +32,11 @@ const BaseRule = z.object({
    *   generate a fresh gpt-image picture for this tweet, redrawn from the tweet's (or parent post's) own picture
    *            when there is one, else drawn from the coin idea. Never reuses the cache.
    *   tweet    the tweet's own image, as posted (implies requireImage).
-   *   reuse    the logo of an existing gmgn.ai coin with the same name (the one with the highest all-time-high
-   *            market cap above REUSE_MIN_ATH_MCAP), then the same fallbacks as cached.
    */
-  image: z.enum(["cached", "generate", "tweet", "reuse"]).optional(),
+  image: z.enum(["cached", "generate", "tweet"]).optional(),
 });
 
-export type ImageMode = "cached" | "generate" | "tweet" | "reuse";
+export type ImageMode = "cached" | "generate" | "tweet";
 
 const AccountRule = BaseRule.extend({
   type: z.literal("account"),
