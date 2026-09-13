@@ -29,6 +29,8 @@ const cfg = resolveRules(
       { type: "account", handle: "@ElonMusk", pair: "tsla" },
       { type: "keyword", pattern: "\\bnvidia\\b", handles: ["jensenhuang"], pair: "NVDA", includeReplies: true },
       { type: "keyword", pattern: "gpu", pair: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec" },
+      { type: "account", handle: "realdonaldtrump", pair: "TSLA", requireMeme: true, image: "tweet" },
+      { type: "account", handle: "photos", pair: "TSLA", image: "tweet" },
     ],
   },
   pairs,
@@ -59,6 +61,14 @@ describe("resolveRules", () => {
     expect(cfg.rules[0]?.cooldownMinutes).toBe(10);
     expect(cfg.rules[0]?.keyword).toBe("Tesla");
   });
+  it("defaults to cached images and derives requireImage from requireMeme and image: tweet", () => {
+    expect(cfg.rules[0]).toMatchObject({ image: "cached", requireImage: false, requireMeme: false });
+    expect(cfg.rules[3]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: true });
+    expect(cfg.rules[4]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: false });
+    expect(() =>
+      resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", image: "nope" }] }, pairs),
+    ).toThrow();
+  });
   it("rejects unknown and unavailable pairs", () => {
     expect(() => resolveRules({ rules: [{ type: "account", handle: "x", pair: "NOPE" }] }, pairs)).toThrow(
       /unknown pair/,
@@ -80,6 +90,19 @@ describe("matchTweet", () => {
       matchTweet(tweet({ authorHandle: "jensenhuang", kind: "reply", text: "NVIDIA wins" }), cfg.rules)?.rule.pair
         .symbol,
     ).toBe("NVDA");
+  });
+  it("holds image-gated rules back until the tweet carries an image", () => {
+    expect(matchTweet(tweet({ authorHandle: "realdonaldtrump", text: "BIG NEWS" }), cfg.rules)).toBeUndefined();
+    expect(
+      matchTweet(
+        tweet({ authorHandle: "realdonaldtrump", mediaUrls: ["https://pbs.twimg.com/media/m.jpg"] }),
+        cfg.rules,
+      )?.rule.id,
+    ).toBe("account:realdonaldtrump:TSLA");
+    expect(matchTweet(tweet({ authorHandle: "photos" }), cfg.rules)).toBeUndefined();
+    expect(matchTweet(tweet({ authorHandle: "photos", mediaUrls: ["https://x/a.png"] }), cfg.rules)?.rule.id).toBe(
+      "account:photos:TSLA",
+    );
   });
   it("restricts keyword rules to listed handles", () => {
     expect(matchTweet(tweet({ authorHandle: "random", text: "nvidia rocks" }), cfg.rules)).toBeUndefined();

@@ -4,8 +4,19 @@
 #
 # Two kinds of rule:
 #   account: fires on posts from that exact handle.
-#   keyword: fires when the tweet text matches `pattern` (case-insensitive regex). Without `handles:` it applies to
-#            EVERY tracked account, which in this feed means mostly news outlets, so mentions fire often.
+#   keyword: fires when the tweet text matches `pattern` (case-insensitive regex). Always pair it with `handles:`;
+#            without them it applies to EVERY tracked account, and the feed is mostly news outlets, which
+#            produced a stream of dull "mention" coins. Company-mention rules were removed for that reason.
+# Per-rule gates:
+#   requireImage: true   only fire when the tweet carries an image.
+#   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
+#   image: cached | generate | tweet | reuse
+#     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
+#     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
+#              logo when there is one, else drawn from the coin idea. Never reuses cache/images.
+#     tweet    the tweet's own image, as posted.
+#     reuse    the logo of an existing gmgn.ai coin with the same name, the one with the highest all-time-high market
+#              cap (at least REUSE_MIN_ATH_MCAP); then the same fallbacks as cached. No generation on the launch path.
 # Cooldowns: `cooldownMinutes` is per author handle, `ruleCooldownMinutes` is per rule (one coin per topic per window).
 # Caps: `maxPerHour` / `maxPerDay` are hard ceilings across everything.
 defaults:
@@ -19,12 +30,43 @@ defaults:
   maxPerDay: 20
 
 rules:
-  # ---- Direct accounts (highest priority) ----
-  - { type: account, handle: elonmusk, pair: TSLA, keyword: Tesla Cybertruck, includeReplies: true, ruleCooldownMinutes: 10 }
+  # Elon: every post, reply, and quote. Replies are named together with the post they answer, and each coin gets
+  # a fresh picture made from the post's own image or the coin idea.
+  - type: account
+    handle: elonmusk
+    pair: TSLA
+    keyword: Tesla Cybertruck
+    includeReplies: true
+    includeQuotes: true
+    image: generate
+    cooldownMinutes: 5
+    ruleCooldownMinutes: 5
+
+  # Nate (LONG): posts, replies, and quotes, paired with pre-IPO Anthropic, which is what he pitches. The ticker is the
+  # tweet's key word and the picture is drawn fresh to match it.
+  - type: account
+    handle: natan_benish
+    pair: ANTHROPICx1L
+    keyword: wise AI assistant orb
+    includeReplies: true
+    includeQuotes: true
+    image: generate
+    cooldownMinutes: 10
+    ruleCooldownMinutes: 10
+
+  # Trump: only posts that carry a meme image, and the meme itself becomes the coin image.
+  - type: account
+    handle: realdonaldtrump
+    pair: DJT
+    keyword: patriotic bald eagle
+    requireMeme: true
+    image: tweet
+
+  # ---- Other direct accounts ----
   - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck }
   - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
-  - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU }
+  - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
   - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot }
   - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
@@ -52,23 +94,3 @@ rules:
   - { type: account, handle: strategy, pair: MSTR, keyword: laser eyes bitcoin }
   - { type: account, handle: gamestop, pair: GME, keyword: retro game controller }
   - { type: account, handle: ryancohen, pair: GME, keyword: retro game controller }
-  - { type: account, handle: realdonaldtrump, pair: DJT, keyword: patriotic bald eagle }
-
-  # ---- Company mentions from any tracked account (news outlets etc.) ----
-  # Ambiguous words (meta, intel, oracle, alphabet) are deliberately avoided.
-  - { type: keyword, id: mention-tesla, pattern: "\\b(tesla|cybertruck|elon musk|musk)\\b", pair: TSLA, keyword: Tesla Cybertruck }
-  - { type: keyword, id: mention-spacex, pattern: "\\b(spacex|starship|starlink)\\b", pair: SPCX, keyword: SpaceX Starship rocket }
-  - { type: keyword, id: mention-nvidia, pattern: "\\b(nvidia|nvda|jensen huang)\\b", pair: NVDA, keyword: Nvidia GPU }
-  - { type: keyword, id: mention-openai, pattern: "\\b(openai|chatgpt|sam altman|gpt-?[0-9])\\b", pair: OPENAIx1L, keyword: friendly AI robot }
-  - { type: keyword, id: mention-anthropic, pattern: "\\b(anthropic|claude ai|claude code|dario amodei)\\b", pair: ANTHROPICx1L, keyword: wise AI assistant orb }
-  - { type: keyword, id: mention-apple, pattern: "\\b(apple|iphone|tim cook|ipad|macbook)\\b", pair: AAPL, keyword: shiny apple }
-  - { type: keyword, id: mention-amazon, pattern: "\\b(amazon|bezos|aws)\\b", pair: AMZN, keyword: smiling delivery box }
-  - { type: keyword, id: mention-google, pattern: "\\b(google|youtube|sundar pichai|deepmind)\\b", pair: GOOGL, keyword: colorful search magnifying glass }
-  - { type: keyword, id: mention-meta, pattern: "\\b(zuckerberg|instagram|facebook|meta platforms)\\b", pair: META, keyword: VR headset }
-  - { type: keyword, id: mention-microsoft, pattern: "\\b(microsoft|satya nadella|xbox|copilot)\\b", pair: MSFT, keyword: four-color window }
-  - { type: keyword, id: mention-netflix, pattern: "\\bnetflix\\b", pair: NFLX, keyword: popcorn and remote }
-  - { type: keyword, id: mention-palantir, pattern: "\\bpalantir\\b", pair: PLTR, keyword: glowing crystal ball of data }
-  - { type: keyword, id: mention-coinbase, pattern: "\\bcoinbase\\b", pair: COIN, keyword: blue crypto coin }
-  - { type: keyword, id: mention-bitcoin, pattern: "\\b(bitcoin|btc|saylor|microstrategy)\\b", pair: MSTR, keyword: laser eyes bitcoin }
-  - { type: keyword, id: mention-gamestop, pattern: "\\b(gamestop|gme)\\b", pair: GME, keyword: retro game controller }
-  - { type: keyword, id: mention-trump, pattern: "\\b(trump|truth social|maga)\\b", pair: DJT, keyword: patriotic bald eagle }

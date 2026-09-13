@@ -22,7 +22,23 @@ const BaseRule = z.object({
   includeRetweets: z.boolean().optional(),
   includeQuotes: z.boolean().optional(),
   description: z.string().optional(),
+  /** Only fire when the tweet carries at least one image. */
+  requireImage: z.boolean().optional(),
+  /** Only fire when the tweet's image is judged to be a meme (implies requireImage; costs one vision call). */
+  requireMeme: z.boolean().optional(),
+  /**
+   * Where the coin image comes from:
+   *   cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
+   *   generate a fresh gpt-image picture for this tweet, redrawn from the tweet's (or parent post's) own picture
+   *            when there is one, else drawn from the coin idea. Never reuses the cache.
+   *   tweet    the tweet's own image, as posted (implies requireImage).
+   *   reuse    the logo of an existing gmgn.ai coin with the same name (the one with the highest all-time-high
+   *            market cap above REUSE_MIN_ATH_MCAP), then the same fallbacks as cached.
+   */
+  image: z.enum(["cached", "generate", "tweet", "reuse"]).optional(),
 });
+
+export type ImageMode = "cached" | "generate" | "tweet" | "reuse";
 
 const AccountRule = BaseRule.extend({
   type: z.literal("account"),
@@ -68,6 +84,9 @@ export interface ResolvedRule {
   includeRetweets: boolean;
   includeQuotes: boolean;
   description: string;
+  requireImage: boolean;
+  requireMeme: boolean;
+  image: ImageMode;
 }
 
 export interface RulesConfig {
@@ -105,6 +124,9 @@ export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
       includeRetweets: r.includeRetweets ?? parsed.defaults.includeRetweets,
       includeQuotes: r.includeQuotes ?? parsed.defaults.includeQuotes,
       description: r.description ?? parsed.defaults.description,
+      requireImage: (r.requireImage ?? false) || (r.requireMeme ?? false) || r.image === "tweet",
+      requireMeme: r.requireMeme ?? false,
+      image: r.image ?? "cached",
     };
     if (r.type === "account") return { ...common, type: "account", handle: r.handle };
     let pattern: RegExp;

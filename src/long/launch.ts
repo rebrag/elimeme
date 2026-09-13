@@ -3,9 +3,11 @@ import type { Clients } from "./chain.js";
 import type { LongApi, PreparedLaunch } from "./api.js";
 import type { PrivySession } from "./privy.js";
 import { pickTicker, type TickerReader } from "./factory.js";
-import type { CoinNamer, CoinIdea } from "../brain/claude.js";
+import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
+import type { LogoFinder } from "../brain/reuse.js";
 import type { ResolvedRule } from "../config/rules.js";
+import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
 import { ROBINHOOD_EXPLORER_URL } from "./constants.js";
@@ -17,9 +19,14 @@ export interface LaunchDeps {
   factory: TickerReader;
   brain: CoinNamer;
   images: ImageService;
+  reuse: LogoFinder;
+  parents: ParentFetcher;
   log: Logger;
   live: boolean;
+  /** Cap for opportunistic generation when a `cached` rule has nothing cached. */
   liveImageTimeoutMs: number;
+  /** Cap for the fresh per-tweet picture on `generate` rules. */
+  generateImageTimeoutMs: number;
 }
 
 export interface LaunchResult {
@@ -38,6 +45,14 @@ export interface LaunchResult {
   timings: Record<string, number>;
 }
 
+/** The rule matched but the tweet failed a check that only a model can make (e.g. the picture is not a meme). */
+export class LaunchSkipped extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = "LaunchSkipped";
+  }
+}
+
 function fill(template: string, tweet: TweetEvent): string {
   return template.replace(/\{handle\}/g, tweet.authorHandle).replace(/\{tweetUrl\}/g, tweet.url);
 }
@@ -53,27 +68,58 @@ export class Launcher {
     const pair = rule.pair;
     const wallet = this.d.clients.account.address;
 
-    // 1. Think, authenticate, and check the tweet image concurrently.
+    // 0. A reply or quote is named together with its parent post; the feed only names the parent, so fetch its text.
+    if (tweet.parent && !tweet.parent.text && tweet.parent.mediaUrls.length === 0) {
+      const parent = await this.d.parents.fetch(tweet.parent.id);
+      if (parent) tweet = { ...tweet, parent };
+      mark("parent");
+    }
+
+    // 1. Fetch the tweet's picture (every mode can use it), let Claude classify it when a rule needs the verdict,
+    //    and refuse early when it must be a meme.
     const firstImage = tweet.mediaUrls[0];
-    const [idea, token, animal] = await Promise.all([
-      this.d.brain.coinIdea(tweet, pair, rule.keyword),
+    const picture: Promise<ImageBytes | undefined> = firstImage
+      ? this.d.images.download(firstImage).catch((err: Error) => {
+          log.warn({ err: err.message, image: firstImage }, "tweet image download failed");
+          return undefined;
+        })
+      : Promise.resolve(undefined);
+    const inspection: Promise<ImageCheck> =
+      firstImage && (rule.requireMeme || rule.image === "cached")
+        ? picture
+            .then((p) => (p ? this.d.brain.inspectImage(p) : NO_IMAGE))
+            .catch((err: Error) => {
+              log.warn({ err: err.message, image: firstImage }, "image inspection failed");
+              return NO_IMAGE;
+            })
+        : Promise.resolve(NO_IMAGE);
+    if (rule.requireMeme) {
+      const check = await inspection;
+      mark("meme-check");
+      if (!check.isMeme) throw new LaunchSkipped(`image is not a meme: ${firstImage ?? "(none)"}`);
+    }
+
+    // 2. Think and authenticate concurrently.
+    // The keyword only themes the cached fallback picture; on generate rules it would steer the idea away from the tweet.
+    const hint = rule.image === "generate" ? undefined : rule.keyword;
+    const [idea, token, check, tweetPicture] = await Promise.all([
+      this.d.brain.coinIdea(tweet, pair, hint),
       this.d.privy.getAccessToken(),
-      firstImage
-        ? this.d.brain.isAnimal(firstImage).catch(() => ({ isAnimal: false, animal: null }))
-        : Promise.resolve({ isAnimal: false, animal: null }),
+      inspection,
+      picture,
     ]);
     mark("think");
-    log.info({ idea, animal, image: firstImage }, "coin idea");
+    log.info({ idea, check, image: firstImage, parent: tweet.parent?.url }, "coin idea");
 
-    // 2. Pick the image and the ticker in parallel.
+    // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([
-      this.chooseImage(rule, idea, animal.isAnimal ? firstImage : undefined),
+      this.chooseImage(rule, idea, tweet, tweetPicture, check),
       pickTicker(this.d.factory, idea.ticker, idea.alternates),
     ]);
     mark("image+ticker");
     log.info({ ticker: picked.ticker, tried: picked.tried, imageSource: image.source }, "ticker and image chosen");
 
-    // 3. IPFS uploads (sequential: metadata needs the image CID).
+    // 4. IPFS uploads (sequential: metadata needs the image CID).
     const imageCid = await this.d.api.uploadImage(image.bytes, image.filename, image.mime);
     mark("upload-image");
     // Description is a template fill, not model output: every generated token sits on the launch critical path.
@@ -86,7 +132,7 @@ export class Launcher {
     });
     mark("upload-metadata");
 
-    // 4. Backend prepares the launch calldata (pair == numeraire).
+    // 5. Backend prepares the launch calldata (pair == numeraire).
     const prepared = await this.d.api.prepareLaunch(
       {
         launcher: wallet,
@@ -123,7 +169,7 @@ export class Launcher {
       return { ...base, dryRun: true, txHash: null };
     }
 
-    // 5. Send it.
+    // 6. Send it.
     const { walletClient, publicClient, account } = this.d.clients;
     let txHash: Hex;
     try {
@@ -155,26 +201,61 @@ export class Launcher {
     return { ...base, dryRun: false, txHash };
   }
 
-  private async chooseImage(rule: ResolvedRule, idea: CoinIdea, animalUrl: string | undefined): Promise<ImageBytes> {
-    const { images, log } = this.d;
-    if (animalUrl) {
+  /**
+   * Image policy by rule mode, each step falling through to the next on failure:
+   *   tweet     the tweet's own picture
+   *   generate  redraw the tweet's (or parent post's) picture into a logo, else draw the idea's scene from scratch
+   *   cached    the tweet's picture if it shows an animal
+   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name
+   * then the pre-generated keyword picture, an opportunistic keyword generation (not for `generate`, which
+   * already tried), and finally the rule's fallback file.
+   */
+  private async chooseImage(
+    rule: ResolvedRule,
+    idea: CoinIdea,
+    tweet: TweetEvent,
+    tweetPicture: ImageBytes | undefined,
+    check: ImageCheck,
+  ): Promise<ImageBytes> {
+    const { images, reuse, log } = this.d;
+    const warn = (what: string, err: unknown) =>
+      log.warn({ err: (err as Error).message, mode: rule.image }, `${what}; falling back`);
+
+    if (rule.image === "tweet") {
+      if (tweetPicture) return tweetPicture;
+    } else if (rule.image === "generate") {
+      const timeout = this.d.generateImageTimeoutMs;
+      const parentImage = tweet.parent?.mediaUrls[0];
       try {
-        return await images.download(animalUrl);
+        const reference =
+          tweetPicture ??
+          (parentImage && tweet.mediaUrls.length === 0 ? await images.download(parentImage) : undefined);
+        if (reference) return await images.remix(idea.imagePrompt, rule.pair.name, reference, tweet.id, timeout);
       } catch (err) {
-        log.warn({ err: (err as Error).message }, "tweet image download failed; falling back");
+        warn("image remix failed", err);
       }
+      try {
+        return await images.generateFresh(idea.imagePrompt, rule.pair.name, tweet.id, timeout);
+      } catch (err) {
+        warn("image generation failed", err);
+      }
+    } else if (rule.image === "reuse") {
+      const reused = await reuse.findLogo(idea, tweet.id);
+      if (reused) return reused;
+    } else if (check.isAnimal && tweetPicture) {
+      return tweetPicture;
     }
+
     // Speed first: a pre-generated image for the rule's keyword is used immediately.
-    // Live generation only happens when nothing is cached (it takes ~15s on gpt-image-1).
     const cachedRule = rule.keyword ? await images.cached(rule.keyword) : undefined;
     if (cachedRule) return cachedRule;
-    if (idea.keyword && images.canGenerate) {
+    if (rule.image !== "generate" && idea.keyword && images.canGenerate) {
       const live = await images.cached(idea.keyword);
       if (live) return live;
       try {
         return await images.generate(idea.keyword, rule.pair.name, this.d.liveImageTimeoutMs);
       } catch (err) {
-        log.warn({ err: (err as Error).message, keyword: idea.keyword }, "live image generation failed; falling back");
+        warn(`live image generation for "${idea.keyword}" failed`, err);
       }
     }
     if (rule.fallbackImage) return images.fromFile(rule.fallbackImage);

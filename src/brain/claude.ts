@@ -3,42 +3,85 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { TweetEvent } from "../feed/types.js";
 import type { Pair } from "../config/pairs.js";
+import type { ImageBytes } from "./images.js";
 
+/** long.xyz accepts up to 40 characters for a coin name. */
+export const NAME_MAX_LEN = 40;
+
+// Length limits are described to the model and clamped afterwards, not enforced by the schema: a launch must not
+// fail because the model wrote one character too many.
 export const CoinIdeaSchema = z.object({
-  name: z
+  name: z.string().min(1).describe("Coin name, 1-4 words and at most 40 characters, built around the ticker word"),
+  ticker: z
     .string()
     .min(1)
-    .max(40)
-    .describe("Coin name, 1-4 words, taken from the most memorable word or phrase in the tweet"),
-  ticker: z.string().min(1).max(15).describe("Primary ticker: 2-8 uppercase letters A-Z only, derived from the name"),
+    .describe(
+      "Primary ticker: the single most important word or acronym of the tweet, as a reader would remember it, in 2-8 uppercase letters A-Z only",
+    ),
   alternates: z
     .array(z.string())
-    .length(3)
     .describe("Three alternate tickers, uppercase letters only, each different from ticker"),
   keyword: z
     .string()
     .min(1)
-    .max(40)
-    .describe("Single concrete subject or concept of the tweet, suitable as an image prompt subject"),
+    .describe("Single concrete subject or concept of the tweet, a few words, suitable as an image prompt subject"),
+  imagePrompt: z
+    .string()
+    .min(1)
+    .describe(
+      "One or two sentences describing the coin's logo: a specific funny scene that shows what the ticker word means in this tweet. Visual only, no words in the image",
+    ),
 });
 export type CoinIdea = z.infer<typeof CoinIdeaSchema>;
 
-export const AnimalCheckSchema = z.object({
+export const ImageCheckSchema = z.object({
   isAnimal: z.boolean().describe("True if the image prominently features a real or cartoon animal"),
   animal: z.string().nullable().describe("The animal's common name, or null"),
+  isMeme: z
+    .boolean()
+    .describe(
+      "True if the image is an internet meme: a joke image, image macro, captioned or reaction image, edited or photoshopped gag, cartoon, or AI-generated humour. False for plain photos, selfies, screenshots of text, charts, documents, news or event photos, and official portraits",
+    ),
 });
-export type AnimalCheck = z.infer<typeof AnimalCheckSchema>;
+export type ImageCheck = z.infer<typeof ImageCheckSchema>;
 
-const SYSTEM = `You name memecoins launched the instant a tweet appears. You receive one tweet and the stock the coin will be paired with.
+export const NO_IMAGE: ImageCheck = { isAnimal: false, animal: null, isMeme: false };
+
+const SYSTEM = `You name memecoins launched the instant a tweet appears. You receive one tweet, sometimes the post it replies to or quotes, and the stock the coin will be paired with.
 Rules:
-- The name must come from the tweet itself: its most striking word, phrase, joke, or subject. Never use the author's name unless the tweet is about them.
-- Ticker: uppercase A-Z only, no digits or symbols, 2-8 letters, obviously related to the name. Alternates must also be letters only and distinct.
-- keyword: the single most concrete visual subject in the tweet (an object, animal, place, product, or scene). If the tweet is abstract, pick the paired stock's product or mascot.
+- Ticker first. It is the word that carries the tweet's point: the conclusion, punchline, slogan, or coined term the author lands on. Never a greeting, an @mention, or a throwaway opener, and never the author's name unless the tweet is about them. Prefer acronyms and emphasized words the author leans on: a post that builds to "within the eco it's PVE" gets PVE (not WAIT from "wait king"); "Cybertruck now comes in pink" gets PINK. Take it from the tweet as written, uppercase A-Z only, no digits or symbols, 2-8 letters; abbreviate a longer word recognizably.
+- Name: 1-4 words built around the ticker word, so name and ticker obviously match. Go for the punchline: the funniest, most memorable phrasing of it.
+- A reply or quote is often thin on its own ("Yes", "🤣", "Concerning"). Read it together with the parent post: take the ticker from the joke the exchange makes, or from the parent post's subject with the reply as the twist.
+- Alternates: three more letters-only tickers, distinct from the primary, each still tied to the tweet.
+- keyword: the single most concrete visual subject (an object, animal, place, product, or scene). If the tweet is abstract, pick the paired stock's product or mascot.
+- imagePrompt: the logo you would draw for this coin. One specific comic scene that shows what the ticker word means in this tweet, so the picture and the ticker belong together: concrete nouns, an action, a mood. No text in the image.
 - Keep it fun and fast. Output only the structured object.`;
 
 export interface CoinNamer {
   coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea>;
-  isAnimal(imageUrl: string): Promise<AnimalCheck>;
+  inspectImage(image: ImageBytes): Promise<ImageCheck>;
+}
+
+type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+const IMAGE_MEDIA_TYPES = new Set<string>(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+function mediaType(mime: string): ImageMediaType {
+  return (IMAGE_MEDIA_TYPES.has(mime) ? mime : "image/jpeg") as ImageMediaType;
+}
+
+export function coinIdeaPrompt(tweet: TweetEvent, pair: Pair, hint?: string): string {
+  const lines = [`Tweet by @${tweet.authorHandle} (${tweet.authorName}):`, `"""${tweet.text}"""`];
+  if (tweet.mediaUrls.length > 0) lines.push(`The tweet has ${tweet.mediaUrls.length} image(s).`);
+  const p = tweet.parent;
+  if (p && (tweet.kind === "reply" || tweet.kind === "quote")) {
+    const who = p.authorHandle ? `@${p.authorHandle} (${p.authorName})` : "another post";
+    lines.push(tweet.kind === "reply" ? `In reply to ${who}:` : `Quoting ${who}:`);
+    lines.push(p.text ? `"""${p.text}"""` : "(parent text unavailable)");
+    if (p.mediaUrls.length > 0) lines.push(`The parent post has ${p.mediaUrls.length} image(s).`);
+  }
+  lines.push(`Paired stock: ${pair.symbol} (${pair.name}).`);
+  if (hint) lines.push(`Rule theme hint: ${hint}.`);
+  return lines.join("\n");
 }
 
 export class Brain implements CoinNamer {
@@ -52,49 +95,52 @@ export class Brain implements CoinNamer {
   }
 
   async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea> {
-    const user = [
-      `Tweet by @${tweet.authorHandle} (${tweet.authorName}):`,
-      `"""${tweet.text}"""`,
-      `Paired stock: ${pair.symbol} (${pair.name}).`,
-      hint ? `Rule theme hint: ${hint}.` : "",
-      tweet.mediaUrls.length > 0 ? `The tweet has ${tweet.mediaUrls.length} image(s).` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-
     const res = await this.client.messages.parse({
       model: this.model,
       max_tokens: 1024,
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
       output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
-      messages: [{ role: "user", content: user }],
+      messages: [{ role: "user", content: coinIdeaPrompt(tweet, pair, hint) }],
     });
     if (res.stop_reason === "refusal") {
       throw new Error(`Claude refused coin naming: ${res.stop_details?.explanation ?? "no explanation"}`);
     }
     if (!res.parsed_output) throw new Error("Claude returned no parsable coin idea");
-    return res.parsed_output;
+    const idea = res.parsed_output;
+    return { ...idea, name: idea.name.trim().slice(0, NAME_MAX_LEN).trim() };
   }
 
-  async isAnimal(imageUrl: string): Promise<AnimalCheck> {
+  /**
+   * One vision call answers both questions the launcher asks: animal picture? internet meme?
+   * The bytes are sent inline: the launcher has already downloaded the picture, and the API's own fetcher is
+   * refused by some image hosts.
+   */
+  async inspectImage(image: ImageBytes): Promise<ImageCheck> {
     const res = await this.client.messages.parse({
       model: this.model,
       max_tokens: 256,
-      output_config: { effort: "low", format: zodOutputFormat(AnimalCheckSchema) },
+      output_config: { effort: "low", format: zodOutputFormat(ImageCheckSchema) },
       messages: [
         {
           role: "user",
           content: [
-            { type: "image", source: { type: "url", url: imageUrl } },
+            {
+              type: "image",
+              source: {
+                type: "base64",
+                media_type: mediaType(image.mime),
+                data: Buffer.from(image.bytes).toString("base64"),
+              },
+            },
             {
               type: "text",
-              text: "Does this image prominently feature an animal (real or cartoon)? Answer with the structured object.",
+              text: "Classify this image: does it prominently feature an animal (real or cartoon), and is it an internet meme rather than a plain photo, screenshot, chart, or document? Answer with the structured object.",
             },
           ],
         },
       ],
     });
-    if (res.stop_reason === "refusal" || !res.parsed_output) return { isAnimal: false, animal: null };
+    if (res.stop_reason === "refusal" || !res.parsed_output) return NO_IMAGE;
     return res.parsed_output;
   }
 }

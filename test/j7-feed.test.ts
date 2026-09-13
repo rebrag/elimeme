@@ -33,7 +33,17 @@ describe("j7tracker payloads", () => {
   });
 
   it("flags replies, retweets (with original media), and external items", () => {
-    expect(normalizeTweet(fixtures[1], received)?.kind).toBe("reply");
+    const reply = normalizeTweet(fixtures[1], received);
+    expect(reply?.kind).toBe("reply");
+    expect(reply?.parent).toEqual({
+      id: "2098858181510259151",
+      url: "https://x.com/tyleralterman/status/2098858181510259151",
+      authorHandle: "tyleralterman",
+      authorName: "Tyler",
+      text: "",
+      mediaUrls: [],
+    });
+    expect(normalizeTweet(fixtures[0], received)?.parent).toBeUndefined();
     const rt = normalizeTweet(fixtures[3], received);
     expect(rt?.kind).toBe("retweet");
     expect(rt?.authorHandle).toBe("spacex");
