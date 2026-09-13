@@ -245,10 +245,6 @@ describe("Launcher image policy", () => {
     const t = tweet({ authorHandle: "nvidia", mediaUrls: ["https://pbs.twimg.com/media/dog.jpg"] });
     const r = await h.launcher.launch(t, nvidia);
     expect(r.imageSource).toBe("reused");
-    expect(h.calls).toEqual([
-      "download:https://pbs.twimg.com/media/dog.jpg",
-      "coinIdea",
-      "reuse:1:Out Of This World",
-    ]);
+    expect(h.calls).toEqual(["download:https://pbs.twimg.com/media/dog.jpg", "coinIdea", "reuse:1:Out Of This World"]);
   });
 });

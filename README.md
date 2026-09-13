@@ -104,7 +104,9 @@ Per-rule gates and image policy:
 - `image: tweet` uses the tweet's own image as posted.
 - `image: reuse` copies the logo of an existing coin with the same name, the way a trader would from gmgn.ai's search bar.
   gmgn re-hosts every launchpad's token pictures, so one search covers pump.fun, bonk, four.meme and earlier long.xyz launches.
-  Among name matches the coin with the highest all-time-high market cap wins, and it must have reached `REUSE_MIN_ATH_MCAP` (default $25k) to count as proven.
+  What gets searched is the ticker's word: a ticker is one word, and when it is the name's words run together ("DIDITAGAIN" for "Did It Again") the longest word is used ("again"); the name run together ("diditagain") and the alternate tickers are searched too.
+  A compound ticker is kept whole when it ends in a listed exception such as "maxxing", a number ("GPT6"), or an animal ("ELONDOG"); that list lives in `src/config/ticker-suffixes.ts` and is meant to be extended.
+  A coin whose name is the idea's name ranks first, then coins whose symbol or name is the searched word; within a tier the highest all-time-high market cap wins, and it must have reached `REUSE_MIN_ATH_MCAP` (default $25k) to count as proven.
   The search plus download share `REUSE_IMAGE_TIMEOUT_MS` (about half a second in practice, 5s cap); on a miss the rule falls back like `cached`.
   Each reused picture is kept under `cache/images/reused/`.
   `npm run find-image -- "Jensen Huang"` shows what a rule would pick for a name.
