@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { buildApp, runChecks } from "./app.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
+import { LaunchSkipped } from "./long/launch.js";
 import type { TweetEvent } from "./feed/types.js";
 
 function isAlive(pid: number): boolean {
@@ -142,6 +143,10 @@ async function main(): Promise<void> {
         "launch pipeline done",
       );
     } catch (err) {
+      if (err instanceof LaunchSkipped) {
+        log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${err.reason}`);
+        return;
+      }
       const finishedAt = new Date();
       log.error({ err: (err as Error).message, id: tweet.id, rule: rule.id }, "launch failed");
       app.store.recordLaunch({

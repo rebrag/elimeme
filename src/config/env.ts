@@ -43,6 +43,24 @@ const EnvSchema = z.object({
     .default("12000")
     .transform((v) => Number(v))
     .pipe(z.number().int().positive()),
+  /** Cap for the fresh per-tweet picture on `image: generate` rules (gpt-image-1 needs ~15s at medium quality). */
+  IMAGE_GENERATE_TIMEOUT_MS: z
+    .string()
+    .default("40000")
+    .transform((v) => Number(v))
+    .pipe(z.number().int().positive()),
+  /** Minimum all-time-high market cap (USD) an existing gmgn coin needs before `image: reuse` copies its logo. */
+  REUSE_MIN_ATH_MCAP: z
+    .string()
+    .default("25000")
+    .transform((v) => Number(v))
+    .pipe(z.number().nonnegative()),
+  /** One budget for the gmgn search plus the logo download on `image: reuse` rules (about 300ms + 200ms). */
+  REUSE_IMAGE_TIMEOUT_MS: z
+    .string()
+    .default("5000")
+    .transform((v) => Number(v))
+    .pipe(z.number().int().positive()),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

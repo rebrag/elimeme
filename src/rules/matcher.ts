@@ -27,6 +27,7 @@ export function matchTweet(tweet: TweetEvent, rules: readonly ResolvedRule[]): M
   const handle = tweet.authorHandle.toLowerCase();
   for (const rule of rules) {
     if (!kindAllowed(rule, tweet)) continue;
+    if (rule.requireImage && tweet.mediaUrls.length === 0) continue;
     if (rule.type === "account") {
       if (rule.handle === handle) return { rule };
       continue;

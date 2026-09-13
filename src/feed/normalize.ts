@@ -1,4 +1,4 @@
-import type { TweetEvent, TweetKind } from "./types.js";
+import type { ParentTweet, TweetEvent, TweetKind } from "./types.js";
 
 /**
  * Normalizes j7tracker socket payloads (event "tweet" and the "initialTweets" backlog).
@@ -73,6 +73,32 @@ function j7Kind(obj: Rec): TweetKind {
   return "original";
 }
 
+/**
+ * replyTo / quotedTweet carry { id, handle, name } (text and media are usually absent);
+ * the launcher hydrates the rest through the syndication lookup.
+ */
+function j7Parent(obj: Rec, kind: TweetKind): ParentTweet | undefined {
+  const key = kind === "reply" ? "replyTo" : kind === "quote" ? "quotedTweet" : undefined;
+  if (!key) return undefined;
+  const p = obj[key];
+  if (!isRec(p)) return undefined;
+  const author = isRec(p["author"]) ? p["author"] : undefined;
+  const id = pickStr(p, ["id", "id_str", "tweetId"]);
+  const handle =
+    pickStr(p, ["handle", "screen_name", "username"]) ??
+    (author ? pickStr(author, ["handle", "screen_name", "username"]) : undefined);
+  if (!id || !handle) return undefined;
+  const authorHandle = handle.replace(/^@/, "").toLowerCase();
+  return {
+    id,
+    url: pickStr(p, ["tweetUrl", "url"]) ?? `https://x.com/${authorHandle}/status/${id}`,
+    authorHandle,
+    authorName: pickStr(p, ["name"]) ?? (author ? pickStr(author, ["name"]) : undefined) ?? handle,
+    text: str(p["text"]) ?? "",
+    mediaUrls: j7Media(p),
+  };
+}
+
 function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
   const author = obj["author"];
   if (!isRec(author)) return undefined;
@@ -91,6 +117,7 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     text,
     mediaUrls: j7Media(obj),
     kind,
+    parent: j7Parent(obj, kind),
     createdAt: toDate(obj["createdAt"], receivedAt),
     receivedAt,
     raw: obj,

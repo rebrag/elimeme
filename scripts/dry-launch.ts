@@ -3,96 +3,137 @@
  * Honors LIVE from .env (keep it false unless you mean it).
  *
  *   npm run dry-launch -- --handle elonmusk --text "Cybertruck now comes in pink" [--image https://...]
+ *   npm run dry-launch -- --handle elonmusk --text "Yes" --parent 2098858181510259151   (a reply; parent is looked up)
+ *   npm run dry-launch -- --handle elonmusk --text "lol" --parent <id> --kind quote
+ *   npm run dry-launch -- --handle natan_benish --text-file post.txt --parent <id>
+ *
+ * --text-file reads the tweet from a file: on Windows a multi-line --text is cut at the first newline.
  */
+import { readFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
 import { matchTweet } from "../src/rules/matcher.js";
-import type { TweetEvent } from "../src/feed/types.js";
+import { LaunchSkipped } from "../src/long/launch.js";
+import type { TweetEvent, TweetKind } from "../src/feed/types.js";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const handle = arg("handle");
-const text = arg("text");
-if (!handle || !text) {
-  console.error('usage: npm run dry-launch -- --handle <handle> --text "<tweet text>" [--image <url>]');
-  process.exit(2);
+async function main(): Promise<void> {
+  const handle = arg("handle");
+  const textFile = arg("text-file");
+  const text = textFile ? readFileSync(textFile, "utf8").trim() : arg("text");
+  const parentId = arg("parent");
+  const kindArg = arg("kind");
+  if (!handle || !text || (kindArg && !["original", "reply", "quote"].includes(kindArg))) {
+    console.error(
+      'usage: npm run dry-launch -- --handle <handle> (--text "<tweet text>" | --text-file <path>) [--image <url>] [--parent <tweet id>] [--kind original|reply|quote]',
+    );
+    process.exitCode = 2;
+    return;
+  }
+  const kind = (kindArg ?? (parentId ? "reply" : "original")) as TweetKind;
+
+  const app = await buildApp();
+  const now = new Date();
+  const tweet: TweetEvent = {
+    id: `synthetic-${now.getTime()}`,
+    url: `https://x.com/${handle}/status/${now.getTime()}`,
+    authorHandle: handle.replace(/^@/, "").toLowerCase(),
+    authorName: handle,
+    text,
+    mediaUrls: arg("image") ? [arg("image") as string] : [],
+    kind,
+    // Only the id is known, as in the live feed; the launcher looks the rest up.
+    parent: parentId
+      ? {
+          id: parentId,
+          url: `https://x.com/i/status/${parentId}`,
+          authorHandle: "",
+          authorName: "",
+          text: "",
+          mediaUrls: [],
+        }
+      : undefined,
+    createdAt: now,
+    receivedAt: now,
+    raw: null,
+  };
+  const match = matchTweet(tweet, app.rules.rules);
+  if (!match) {
+    console.error(
+      `no rule matched @${tweet.authorHandle} (${kind}${tweet.mediaUrls.length ? ", with image" : ""}): "${text}"`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  app.log.info({ rule: match.rule.id, pair: match.rule.pair.symbol, live: app.env.LIVE }, "matched; running pipeline");
+  const startedAt = new Date();
+  const record = (over: {
+    name: string;
+    ticker: string;
+    dryRun: boolean;
+    txHash: string | null;
+    tokenAddress: string | null;
+    error: string | null;
+  }) => {
+    const finishedAt = new Date();
+    app.store.recordLaunch({
+      tweetId: tweet.id,
+      tweetUrl: tweet.url,
+      handle: tweet.authorHandle,
+      ruleId: match.rule.id,
+      pairSymbol: match.rule.pair.symbol,
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      elapsedMs: finishedAt.getTime() - startedAt.getTime(),
+      ...over,
+    });
+  };
+
+  let result;
+  try {
+    result = await app.launcher.launch(tweet, match.rule);
+  } catch (err) {
+    if (err instanceof LaunchSkipped) {
+      console.log(`skipped: ${err.reason}`);
+      await app.store.flush();
+      return;
+    }
+    record({
+      name: "",
+      ticker: "",
+      dryRun: !app.env.LIVE,
+      txHash: null,
+      tokenAddress: null,
+      error: (err as Error).message,
+    });
+    await app.store.flush();
+    throw err;
+  }
+  record({
+    name: result.name,
+    ticker: result.ticker,
+    dryRun: result.dryRun,
+    txHash: result.txHash,
+    tokenAddress: result.tokenAddress,
+    error: null,
+  });
+  console.log(
+    JSON.stringify(
+      {
+        ...result,
+        prepared: {
+          ...result.prepared,
+          data: `${result.prepared.data.slice(0, 20)}... (${result.prepared.data.length} chars)`,
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  await app.store.flush();
 }
 
-const app = await buildApp();
-const now = new Date();
-const tweet: TweetEvent = {
-  id: `synthetic-${now.getTime()}`,
-  url: `https://x.com/${handle}/status/${now.getTime()}`,
-  authorHandle: handle.replace(/^@/, "").toLowerCase(),
-  authorName: handle,
-  text,
-  mediaUrls: arg("image") ? [arg("image") as string] : [],
-  kind: "original",
-  createdAt: now,
-  receivedAt: now,
-  raw: null,
-};
-const match = matchTweet(tweet, app.rules.rules);
-if (!match) {
-  console.error(`no rule matched @${tweet.authorHandle}: "${text}"`);
-  process.exit(1);
-}
-app.log.info({ rule: match.rule.id, pair: match.rule.pair.symbol, live: app.env.LIVE }, "matched; running pipeline");
-const startedAt = new Date();
-let result;
-try {
-  result = await app.launcher.launch(tweet, match.rule);
-} catch (err) {
-  const finishedAt = new Date();
-  app.store.recordLaunch({
-    tweetId: tweet.id,
-    tweetUrl: tweet.url,
-    handle: tweet.authorHandle,
-    ruleId: match.rule.id,
-    pairSymbol: match.rule.pair.symbol,
-    name: "",
-    ticker: "",
-    dryRun: !app.env.LIVE,
-    txHash: null,
-    tokenAddress: null,
-    startedAt: startedAt.toISOString(),
-    finishedAt: finishedAt.toISOString(),
-    elapsedMs: finishedAt.getTime() - startedAt.getTime(),
-    error: (err as Error).message,
-  });
-  await app.store.flush();
-  throw err;
-}
-const finishedAt = new Date();
-app.store.recordLaunch({
-  tweetId: tweet.id,
-  tweetUrl: tweet.url,
-  handle: tweet.authorHandle,
-  ruleId: match.rule.id,
-  pairSymbol: match.rule.pair.symbol,
-  name: result.name,
-  ticker: result.ticker,
-  dryRun: result.dryRun,
-  txHash: result.txHash,
-  tokenAddress: result.tokenAddress,
-  startedAt: startedAt.toISOString(),
-  finishedAt: finishedAt.toISOString(),
-  elapsedMs: finishedAt.getTime() - startedAt.getTime(),
-  error: null,
-});
-console.log(
-  JSON.stringify(
-    {
-      ...result,
-      prepared: {
-        ...result.prepared,
-        data: `${result.prepared.data.slice(0, 20)}... (${result.prepared.data.length} chars)`,
-      },
-    },
-    null,
-    2,
-  ),
-);
-await app.store.flush();
+await main();
