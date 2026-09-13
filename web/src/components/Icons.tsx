@@ -86,3 +86,14 @@ export function AlertIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function SortIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M7 4v16" />
+      <path d="M3 8l4-4 4 4" />
+      <path d="M17 20V4" />
+      <path d="M13 16l4 4 4-4" />
+    </svg>
+  );
+}

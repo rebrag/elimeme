@@ -30,6 +30,11 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
   const change = token.market?.priceChange24h ?? null;
   const dir = trend(change);
   const decimals = 18;
+  // Fees pay out in the launched token plus the paired stock token; both amounts are shown under the USD value.
+  const rawFees = (tokenAmount: string, pairAmount: string) =>
+    `${formatUnits(tokenAmount, decimals, { compact: true })} ${token.ticker} + ${formatUnits(pairAmount, token.pair.decimals)} ${token.pair.symbol}`;
+  const unclaimedRaw = fees ? rawFees(fees.unclaimedToken, fees.unclaimedNumeraire) : "";
+  const claimedRaw = fees ? rawFees(fees.claimedToken, fees.claimedNumeraire) : "";
 
   return (
     <article className="card token-card" data-address={token.address}>
@@ -95,9 +100,8 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
               {fees ? formatUsd(fees.unclaimedUsd) : "-"}
             </span>
             {fees && (
-              <span className="fees__raw" title="Paid out in the launched token plus the paired stock token">
-                {formatUnits(fees.unclaimedToken, decimals, { compact: true })} {token.ticker} +{" "}
-                {formatUnits(fees.unclaimedNumeraire, token.pair.decimals)} {token.pair.symbol}
+              <span className="fees__raw" title={`${unclaimedRaw} (paid out in the token plus the paired stock token)`}>
+                {unclaimedRaw}
               </span>
             )}
           </div>
@@ -105,9 +109,8 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
             <span className="fees__label">Claimed</span>
             <span className="fees__value">{fees ? formatUsd(fees.claimedUsd) : "-"}</span>
             {fees && (
-              <span className="fees__raw">
-                {formatUnits(fees.claimedToken, decimals, { compact: true })} {token.ticker} +{" "}
-                {formatUnits(fees.claimedNumeraire, token.pair.decimals)} {token.pair.symbol}
+              <span className="fees__raw" title={claimedRaw}>
+                {claimedRaw}
               </span>
             )}
           </div>
@@ -121,7 +124,7 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
       </section>
 
       <footer className="token-card__foot">
-        <TokenLinks links={token.links} />
+        <TokenLinks links={token.links} tweet={token.tweet} />
         {token.errors.length > 0 && (
           <ul className="issues" aria-label="Data issues">
             {token.errors.map((e) => (

@@ -10,7 +10,8 @@ import { readState, stateFile, type LaunchRecord } from "../store/state.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
 import type { DashboardStore } from "./store.js";
-import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView } from "./types.js";
+import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView, TweetView } from "./types.js";
+import type { ParentFetcher } from "../feed/parent.js";
 
 export interface PortfolioDeps {
   publicClient: PublicClient;
@@ -20,7 +21,16 @@ export interface PortfolioDeps {
   store: DashboardStore;
   prices: EthUsdSource;
   pairs: Pair[];
+  /** Looks up trigger tweets (text, author, pictures); the bot's syndication fetcher in production. */
+  tweets: ParentFetcher;
   log: Logger;
+}
+
+/** The trigger tweet's id: from the URL the feed gave us, else the raw id (dry runs use synthetic ids). */
+export function tweetIdFromLaunch(launch: Pick<LaunchRecord, "tweetUrl" | "tweetId">): string | null {
+  const fromUrl = /\/status\/(\d+)/.exec(launch.tweetUrl)?.[1];
+  if (fromUrl) return fromUrl;
+  return /^\d+$/.test(launch.tweetId) ? launch.tweetId : null;
 }
 
 interface Cached<T> {
@@ -33,6 +43,8 @@ type Settled<T> = { ok: true; value: T } | { ok: false; error: string };
 const PORTFOLIO_TTL_MS = 10_000;
 const ASSET_TTL_MS = 30_000;
 const FEES_TTL_MS = 15_000;
+/** A tweet X would not serve (deleted, protected, outage) is retried this often. */
+const TWEET_RETRY_MS = 10 * 60_000;
 const CONCURRENCY = 4;
 
 async function settle<T>(p: Promise<T>): Promise<Settled<T>> {
@@ -73,6 +85,7 @@ interface TokenSources {
   pair: TokenView["pair"];
   asset: Settled<LongAsset | null>;
   fees: Settled<BuilderFees>;
+  tweet: TweetView | null;
 }
 
 /**
@@ -86,6 +99,8 @@ export class PortfolioService {
   private portfolio: Cached<Portfolio> | undefined;
   private inflight: Promise<Portfolio> | undefined;
   private stateCache: { mtimeMs: number; launches: LaunchRecord[] } | undefined;
+  /** Tweet ids X refused, with the time of the last attempt. */
+  private readonly tweetMisses = new Map<string, number>();
 
   constructor(private readonly d: PortfolioDeps) {}
 
@@ -184,6 +199,30 @@ export class PortfolioService {
     return value;
   }
 
+  /** The trigger tweet, from the store or X (then stored for good); null when X will not serve it. */
+  private async tweet(launch: LaunchRecord): Promise<TweetView | null> {
+    const id = tweetIdFromLaunch(launch);
+    if (!id) return null;
+    const cached = this.d.store.getTweet(id);
+    if (cached) return cached;
+    const lastMiss = this.tweetMisses.get(id);
+    if (lastMiss !== undefined && Date.now() - lastMiss < TWEET_RETRY_MS) return null;
+    const tweet = await this.d.tweets.fetch(id);
+    if (!tweet) {
+      this.tweetMisses.set(id, Date.now());
+      return null;
+    }
+    this.tweetMisses.delete(id);
+    return this.d.store.putTweet({
+      id: tweet.id,
+      url: tweet.url,
+      text: tweet.text,
+      authorName: tweet.authorName,
+      authorHandle: tweet.authorHandle,
+      mediaUrls: tweet.mediaUrls,
+    });
+  }
+
   /** Gas paid for a transaction, from the store or the chain (then stored for good). */
   private async gasWei(txHash: string | null): Promise<bigint | null> {
     if (!txHash) return null;
@@ -236,8 +275,12 @@ export class PortfolioService {
       mapLimit(withTx, CONCURRENCY, (l) => this.gasWei(l.txHash)),
       mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
         const address = getAddress(launch.tokenAddress as string);
-        const [asset, fees] = await Promise.all([settle(this.asset(address)), settle(this.fees(address))]);
-        return { launch, address, pair: this.pairFor(launch, asset.ok ? asset.value : null), asset, fees };
+        const [asset, fees, tweet] = await Promise.all([
+          settle(this.asset(address)),
+          settle(this.fees(address)),
+          this.tweet(launch),
+        ]);
+        return { launch, address, pair: this.pairFor(launch, asset.ok ? asset.value : null), asset, fees, tweet };
       }),
     ]);
 
@@ -425,6 +468,7 @@ export class PortfolioService {
       market,
       fees,
       holdings,
+      tweet: s.tweet,
       claim: this.d.store.latestClaimFor(s.address) ?? null,
       errors,
     };

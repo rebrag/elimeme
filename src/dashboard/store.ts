@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Address, Hex } from "viem";
-import type { ClaimRecord } from "./types.js";
+import type { ClaimRecord, TweetView } from "./types.js";
 
 /**
  * The dashboard's own persistence, kept apart from the bot's state.json (which the bot process owns and rewrites).
@@ -45,18 +45,30 @@ const ClaimRecordSchema: z.ZodType<ClaimRecord, unknown> = z.object({
   error: z.string().nullable(),
 });
 
+const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
+  id: z.string(),
+  url: z.string(),
+  text: z.string(),
+  authorName: z.string(),
+  authorHandle: z.string(),
+  mediaUrls: z.array(z.string()),
+  fetchedAt: z.string(),
+});
+
 const DashboardStateSchema = z.object({
   version: z.literal(1),
   receipts: z.record(z.string(), ReceiptSchema).default({}),
   claims: z.array(ClaimRecordSchema).default([]),
   ethUsd: z.object({ price: z.number(), fetchedAt: z.string() }).nullable().default(null),
+  /** Trigger tweets by id; posts do not change, so they are fetched once. */
+  tweets: z.record(z.string(), TweetSchema).default({}),
 });
 type DashboardState = z.infer<typeof DashboardStateSchema>;
 
 const MAX_CLAIMS = 500;
 
 export class DashboardStore {
-  private state: DashboardState = { version: 1, receipts: {}, claims: [], ethUsd: null };
+  private state: DashboardState = { version: 1, receipts: {}, claims: [], ethUsd: null, tweets: {} };
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly dir: string) {}
@@ -122,6 +134,17 @@ export class DashboardStore {
   /** Every gas payment recorded for claims, in wei. */
   get claimGasWei(): bigint {
     return this.state.claims.reduce((sum, c) => sum + (c.gasWei ? BigInt(c.gasWei) : 0n), 0n);
+  }
+
+  getTweet(id: string): TweetView | undefined {
+    return this.state.tweets[id];
+  }
+
+  putTweet(tweet: Omit<TweetView, "fetchedAt">): TweetView {
+    const record = { ...tweet, fetchedAt: new Date().toISOString() };
+    this.state.tweets[tweet.id] = record;
+    this.scheduleWrite();
+    return record;
   }
 
   get ethUsd(): { price: number; fetchedAt: string } | null {

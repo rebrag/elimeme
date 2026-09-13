@@ -7,6 +7,7 @@
 import { serve } from "@hono/node-server";
 import { loadEnv } from "../config/env.js";
 import { loadPairs } from "../config/pairs.js";
+import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
 import { createClients } from "../long/chain.js";
@@ -34,6 +35,7 @@ async function main(): Promise<void> {
     store,
     prices,
     pairs,
+    tweets: new SyndicationParentFetcher(log),
     log,
   });
   const claims = new ClaimService({

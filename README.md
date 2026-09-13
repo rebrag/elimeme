@@ -160,6 +160,8 @@ What the tiles mean:
 - Gas spent: from the transaction receipts, converted with a CoinGecko ETH price that is cached for five minutes.
 
 Each token card shows the ticker, logo, name and pair, the market snapshot from long.xyz, links to the trigger tweet, the long.xyz token page and the launch transaction, and the fee balances.
+Hovering the tweet link previews the post itself (author, text, first picture); the server fetches each trigger tweet once through X's public embed endpoint and keeps it in `dashboard.json`.
+The "Sort by" control above the grid orders the cards by launch time, ticker, name, pair, account, price, 24h change, market cap, 24h volume, claimable or claimed fees, holding value or launch gas, in either direction; the choice is remembered in the browser.
 Claim sends `collectFees(poolId)` on the token's Doppler initializer from the hot wallet after a dry run confirms the payout; it pays out in the launched token plus the paired stock token.
 long.xyz's fee index is asked to refresh a few seconds after the transaction confirms, so the card updates on its own.
 Claims only work while the pool is in its locked phase; a migrated pool shows a readable error instead.

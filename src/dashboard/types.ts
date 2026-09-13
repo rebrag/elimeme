@@ -61,6 +61,18 @@ export interface HoldingsView {
   numeraireUsd: number | null;
 }
 
+/** The post that triggered a launch, as X's public embed endpoint describes it. */
+export interface TweetView {
+  id: string;
+  url: string;
+  text: string;
+  authorName: string;
+  /** Handle without the @, lower-cased. */
+  authorHandle: string;
+  mediaUrls: string[];
+  fetchedAt: string;
+}
+
 export interface TokenView {
   address: Address;
   ticker: string;
@@ -72,6 +84,8 @@ export interface TokenView {
   market: MarketView | null;
   fees: FeesView | null;
   holdings: HoldingsView;
+  /** The trigger tweet's content; null when X would not serve it (deleted, protected, lookup failed). */
+  tweet: TweetView | null;
   /** Latest claim for this token, if any. */
   claim: ClaimRecord | null;
   /** Per-source failures; the card still renders with the fields that loaded. */

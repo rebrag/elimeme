@@ -1,0 +1,196 @@
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Address, PublicClient } from "viem";
+import type { Pair } from "../src/config/pairs.js";
+import { PortfolioService, tweetIdFromLaunch } from "../src/dashboard/service.js";
+import { DashboardStore } from "../src/dashboard/store.js";
+import type { EthUsdSource } from "../src/dashboard/prices.js";
+import type { ParentTweet } from "../src/feed/types.js";
+import type { LongApi } from "../src/long/api.js";
+import { BuilderFeesSchema, LongAssetSchema } from "../src/long/assets.js";
+import { StateStore } from "../src/store/state.js";
+
+const WALLET = "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F" as Address;
+const TOKEN = "0xd3913e4AcEd9a4f73cEdfB479Cefd3DB9af31E18" as Address;
+const NUMERAIRE = "0xF0C4BF4C582cb3836e98394b1d4e7B7281101bE8" as Address;
+const TX = "0x314c649ed5a013593e4c71f5476bc7bd99fe80fb4a5a51d424ee0b0e11ae5df9";
+const TWEET_URL = "https://twitter.com/Roblox/status/2098954989926584345";
+
+const assetFixture = JSON.parse(readFileSync(new URL("./fixtures/long-asset.json", import.meta.url), "utf8")) as {
+  result: unknown;
+};
+
+const pairs: Pair[] = [{ symbol: "RBLX", name: "Roblox", kind: "stock", address: NUMERAIRE, decimals: 18 }];
+
+function launch(over: Record<string, unknown>) {
+  return {
+    tweetId: "2098954989926584345",
+    tweetUrl: TWEET_URL,
+    handle: "roblox",
+    ruleId: "account:roblox:RBLX",
+    pairSymbol: "RBLX",
+    name: "RIA26",
+    ticker: "RIA",
+    dryRun: false,
+    txHash: TX,
+    tokenAddress: TOKEN,
+    startedAt: "2026-09-13T02:00:41.751Z",
+    finishedAt: "2026-09-13T02:00:54.652Z",
+    elapsedMs: 12901,
+    error: null,
+    ...over,
+  };
+}
+
+describe("tweetIdFromLaunch", () => {
+  it("prefers the id in the url and accepts a bare numeric id", () => {
+    expect(tweetIdFromLaunch({ tweetUrl: TWEET_URL, tweetId: "x" })).toBe("2098954989926584345");
+    expect(tweetIdFromLaunch({ tweetUrl: "https://x.com/i/status/42?s=1", tweetId: "" })).toBe("42");
+    expect(tweetIdFromLaunch({ tweetUrl: "", tweetId: "77" })).toBe("77");
+    expect(tweetIdFromLaunch({ tweetUrl: "https://x.com/a/status/1000", tweetId: "synthetic-1" })).toBe("1000");
+    expect(tweetIdFromLaunch({ tweetUrl: "https://x.com/a", tweetId: "synthetic-1" })).toBeNull();
+  });
+});
+
+describe("PortfolioService", () => {
+  let dir: string;
+  let store: DashboardStore | undefined;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "elimeme-portfolio-"));
+  });
+  afterEach(async () => {
+    await store?.flush();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function harness() {
+    const state = new StateStore(dir);
+    await state.load();
+    state.recordLaunch(launch({}));
+    state.recordLaunch(
+      launch({
+        tweetId: "9",
+        tweetUrl: "https://x.com/a/status/9",
+        ticker: "",
+        name: "",
+        txHash: null,
+        tokenAddress: null,
+        error: "boom",
+      }),
+    );
+    state.recordLaunch(
+      launch({ tweetId: "10", dryRun: true, txHash: null, tokenAddress: "0x0000000000000000000000000000000000000010" }),
+    );
+    await state.flush();
+
+    store = new DashboardStore(dir);
+    await store.load();
+    const api = {
+      getAssetDetails: vi.fn(() => Promise.resolve(LongAssetSchema.parse(assetFixture.result))),
+      getBuilderFees: vi.fn(() =>
+        Promise.resolve(
+          BuilderFeesSchema.parse({
+            available: true,
+            claimed_fees0: "1",
+            claimed_fees1: "2",
+            unclaimed_fees0: "5",
+            unclaimed_fees1: "6",
+            claimed_usd_scaled: "500000000000000000",
+            unclaimed_usd_scaled: "2810000000000000000",
+          }),
+        ),
+      ),
+    };
+    const publicClient = {
+      getBalance: vi.fn(() => Promise.resolve(10n ** 16n)),
+      multicall: vi.fn(() =>
+        Promise.resolve([
+          { status: "success", result: 10n ** 18n },
+          { status: "success", result: 0n },
+        ]),
+      ),
+      getTransactionReceipt: vi.fn(() =>
+        Promise.resolve({ gasUsed: 100n, effectiveGasPrice: 2n, status: "success", blockNumber: 1n }),
+      ),
+    };
+    const tweets = {
+      fetch: vi.fn((id: string): Promise<ParentTweet | undefined> =>
+        Promise.resolve({
+          id,
+          url: `https://x.com/roblox/status/${id}`,
+          authorHandle: "roblox",
+          authorName: "Roblox",
+          text: "hello world",
+          mediaUrls: ["https://pbs.twimg.com/media/x.jpg"],
+        }),
+      ),
+    };
+    const service = new PortfolioService({
+      publicClient: publicClient as unknown as PublicClient,
+      wallet: WALLET,
+      api: api as unknown as LongApi,
+      stateDir: dir,
+      store,
+      prices: { get: () => Promise.resolve(2000) } as unknown as EthUsdSource,
+      pairs,
+      tweets: tweets,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    });
+    return { service, api, publicClient, tweets, store };
+  }
+
+  it("joins the launch log with long.xyz, the chain and the trigger tweet", async () => {
+    const h = await harness();
+    const portfolio = await h.service.getPortfolio();
+    expect(portfolio.tokens).toHaveLength(1);
+    const token = portfolio.tokens[0]!;
+    expect(token.ticker).toBe("RIA");
+    expect(token.pair).toMatchObject({ symbol: "RBLX", decimals: 18 });
+    expect(token.links.long).toBe(`https://app.long.xyz/tokens/${TOKEN}`);
+    expect(token.links.tweet).toBe(TWEET_URL);
+    expect(token.market?.marketCapUsd).toBeCloseTo(20043.8, 0);
+    expect(token.fees).toMatchObject({
+      unclaimedUsd: 2.81,
+      claimedUsd: 0.5,
+      unclaimedToken: "5",
+      unclaimedNumeraire: "6",
+    });
+    expect(token.holdings.tokenUsd).toBeCloseTo(2.0044e-5, 8);
+    expect(token.launch.gasWei).toBe("200");
+    expect(token.tweet).toMatchObject({ authorHandle: "roblox", text: "hello world" });
+    expect(token.errors).toEqual([]);
+    expect(portfolio.summary).toMatchObject({
+      tokenCount: 1,
+      failedLaunches: 1,
+      gasWeiLaunches: "200",
+      claimedUsd: 0.5,
+    });
+    expect(portfolio.summary.netUsd).toBeCloseTo(2.81 + 2.0044e-5 - 4e-13, 6);
+  });
+
+  it("fetches tweets and receipts once and keeps them in the store", async () => {
+    const h = await harness();
+    await h.service.getPortfolio();
+    await h.service.getPortfolio(true);
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
+    expect(h.publicClient.getTransactionReceipt).toHaveBeenCalledTimes(1);
+    expect(h.store.getTweet("2098954989926584345")?.text).toBe("hello world");
+    expect(h.store.getReceipt(TX)?.gasWei).toBe("200");
+  });
+
+  it("degrades a token instead of the page when long.xyz fails, and retries a missing tweet later", async () => {
+    const h = await harness();
+    h.api.getBuilderFees.mockImplementation(() => Promise.reject(new Error("cloudflare 403")));
+    h.tweets.fetch.mockImplementation(() => Promise.resolve(undefined));
+    const first = await h.service.getPortfolio(true);
+    expect(first.tokens[0]?.fees).toBeNull();
+    expect(first.tokens[0]?.tweet).toBeNull();
+    expect(first.tokens[0]?.errors.join()).toMatch(/cloudflare 403/);
+    expect(first.summary.unclaimedUsd).toBe(0);
+    await h.service.getPortfolio(true);
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
+  });
+});
