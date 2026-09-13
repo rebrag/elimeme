@@ -10,6 +10,8 @@
 # Per-rule gates:
 #   requireImage: true   only fire when the tweet carries an image.
 #   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
+#   minWords: N          only fire when the tweet text has at least N words (links and @mentions do not count, a lone
+#                        emoji counts as one word). minWords: 2 drops one-word and single-emoji posts.
 #   image: cached | generate | tweet | reuse
 #     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 #     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
@@ -30,14 +32,16 @@ defaults:
   maxPerDay: 200
 
 rules:
-  # Elon: every post, reply, and quote. Replies are named together with the post they answer, and each coin gets
-  # a fresh picture made from the post's own image or the coin idea.
+  # Elon: every post, reply, and quote with at least two words (one-word and single-emoji posts are skipped).
+  # Replies are named together with the post they answer, and each coin gets a fresh picture made from the post's
+  # own image or the coin idea.
   - type: account
     handle: elonmusk
     pair: TSLA
     keyword: Tesla Cybertruck
     includeReplies: true
     includeQuotes: true
+    minWords: 2
     image: generate
     cooldownMinutes: 1
     ruleCooldownMinutes: 1

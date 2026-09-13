@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchTweet } from "../src/rules/matcher.js";
+import { countWords, matchTweet } from "../src/rules/matcher.js";
 import { resolveRules } from "../src/config/rules.js";
 import type { Pair } from "../src/config/pairs.js";
 import type { TweetEvent } from "../src/feed/types.js";
@@ -31,6 +31,7 @@ const cfg = resolveRules(
       { type: "keyword", pattern: "gpu", pair: "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec" },
       { type: "account", handle: "realdonaldtrump", pair: "TSLA", requireMeme: true, image: "tweet" },
       { type: "account", handle: "photos", pair: "TSLA", image: "tweet" },
+      { type: "account", handle: "chatty", pair: "TSLA", includeReplies: true, minWords: 2 },
     ],
   },
   pairs,
@@ -65,6 +66,8 @@ describe("resolveRules", () => {
     expect(cfg.rules[0]).toMatchObject({ image: "cached", requireImage: false, requireMeme: false });
     expect(cfg.rules[3]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: true });
     expect(cfg.rules[4]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: false });
+    expect(cfg.rules[0]?.minWords).toBe(0);
+    expect(cfg.rules[5]?.minWords).toBe(2);
     expect(() =>
       resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", image: "nope" }] }, pairs),
     ).toThrow();
@@ -104,8 +107,35 @@ describe("matchTweet", () => {
       "account:photos:TSLA",
     );
   });
+  it("holds minWords rules back until the tweet has enough words", () => {
+    const chatty = (text: string, over: Partial<TweetEvent> = {}) =>
+      matchTweet(tweet({ authorHandle: "chatty", text, ...over }), cfg.rules)?.rule.id;
+    expect(chatty("Yes")).toBeUndefined();
+    expect(chatty("🤣")).toBeUndefined();
+    expect(chatty("")).toBeUndefined();
+    expect(chatty("@someone Yes", { kind: "reply" })).toBeUndefined();
+    expect(chatty("Wow https://t.co/abc123")).toBeUndefined();
+    expect(chatty("Yes 🤣")).toBe("account:chatty:TSLA");
+    expect(chatty("@someone Exactly right", { kind: "reply" })).toBe("account:chatty:TSLA");
+    expect(matchTweet(tweet({ authorHandle: "elonmusk", text: "Yes" }), cfg.rules)?.rule.id).toBe(
+      "account:elonmusk:TSLA",
+    );
+  });
   it("restricts keyword rules to listed handles", () => {
     expect(matchTweet(tweet({ authorHandle: "random", text: "nvidia rocks" }), cfg.rules)).toBeUndefined();
     expect(matchTweet(tweet({ authorHandle: "random", text: "new GPU drop" }), cfg.rules)?.matchedText).toBe("GPU");
+  });
+});
+
+describe("countWords", () => {
+  it("counts whitespace-separated words, ignoring links and @mentions", () => {
+    expect(countWords("")).toBe(0);
+    expect(countWords("   ")).toBe(0);
+    expect(countWords("🤣")).toBe(1);
+    expect(countWords("Yes")).toBe(1);
+    expect(countWords("Big  news\ntoday")).toBe(3);
+    expect(countWords("https://t.co/abc123")).toBe(0);
+    expect(countWords("@a @b 🤣")).toBe(1);
+    expect(countWords("email me@example.com now")).toBe(3);
   });
 });

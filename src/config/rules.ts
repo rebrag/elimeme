@@ -24,6 +24,8 @@ const BaseRule = z.object({
   description: z.string().optional(),
   /** Only fire when the tweet carries at least one image. */
   requireImage: z.boolean().optional(),
+  /** Only fire when the tweet text has at least this many words (URLs and @mentions do not count). */
+  minWords: z.number().int().nonnegative().optional(),
   /** Only fire when the tweet's image is judged to be a meme (implies requireImage; costs one vision call). */
   requireMeme: z.boolean().optional(),
   /**
@@ -86,6 +88,7 @@ export interface ResolvedRule {
   description: string;
   requireImage: boolean;
   requireMeme: boolean;
+  minWords: number;
   image: ImageMode;
 }
 
@@ -126,6 +129,7 @@ export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
       description: r.description ?? parsed.defaults.description,
       requireImage: (r.requireImage ?? false) || (r.requireMeme ?? false) || r.image === "tweet",
       requireMeme: r.requireMeme ?? false,
+      minWords: r.minWords ?? 0,
       image: r.image ?? "cached",
     };
     if (r.type === "account") return { ...common, type: "account", handle: r.handle };
