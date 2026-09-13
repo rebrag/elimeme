@@ -39,8 +39,8 @@ rules:
     includeReplies: true
     includeQuotes: true
     image: generate
-    cooldownMinutes: 5
-    ruleCooldownMinutes: 5
+    cooldownMinutes: 1
+    ruleCooldownMinutes: 1
 
   # Nate (LONG): posts, replies, and quotes, paired with pre-IPO Anthropic, which is what he pitches. The ticker is the
   # tweet's key word and the picture is drawn fresh to match it.
@@ -51,8 +51,8 @@ rules:
     includeReplies: true
     includeQuotes: true
     image: generate
-    cooldownMinutes: 10
-    ruleCooldownMinutes: 10
+    cooldownMinutes: 1
+    ruleCooldownMinutes: 1
 
   # Trump: only posts that carry a meme image, and the meme itself becomes the coin image.
   - type: account
@@ -63,7 +63,7 @@ rules:
     image: tweet
 
   # ---- Other direct accounts ----
-  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck }
+  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate }
   - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
