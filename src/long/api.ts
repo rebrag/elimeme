@@ -1,5 +1,6 @@
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { browserFetch, multipartForm } from "../http.js";
+import { BuilderFeesSchema, LongAssetSchema, type BuilderFees, type LongAsset } from "./assets.js";
 import {
   BROWSER_USER_AGENT,
   LAUNCH_FACTORY_ADDRESS,
@@ -162,6 +163,51 @@ export class LongApi {
     } catch {
       return false;
     }
+  }
+
+  private async get(path: string, timeoutMs = 10_000): Promise<Response> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await this.fetchImpl(`${this.baseUrl}${path}`, { headers: this.headers(), signal: ctrl.signal });
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  /** Full asset record (market data, image, socials); null when long.xyz has not indexed the token. */
+  async getAssetDetails(token: Address, chainId: number = ROBINHOOD_CHAIN_ID): Promise<LongAsset | null> {
+    const res = await this.get(`/assets/${token}?chainId=${chainId}`);
+    if (res.status === 404) return null;
+    const { result } = await this.json<{ result: unknown }>(res, "asset lookup");
+    return LongAssetSchema.parse(result);
+  }
+
+  /** Creator-fee balances for `beneficiary` on one launch: claimed and still claimable, raw and in USD. */
+  async getBuilderFees(
+    token: Address,
+    beneficiary: Address,
+    chainId: number = ROBINHOOD_CHAIN_ID,
+  ): Promise<BuilderFees> {
+    const q = new URLSearchParams({ chainId: String(chainId), assetAddress: token, beneficiary });
+    const res = await this.get(`/assets/builder-fees?${q}`);
+    const { result } = await this.json<{ result: unknown }>(res, "builder fees lookup");
+    return BuilderFeesSchema.parse(result);
+  }
+
+  /** Asks long.xyz to re-index the fee balances (the app does this a few seconds after a claim confirms). */
+  async refreshBuilderFees(
+    token: Address,
+    beneficiary: Address,
+    chainId: number = ROBINHOOD_CHAIN_ID,
+  ): Promise<BuilderFees> {
+    const res = await this.fetchImpl(`${this.baseUrl}/assets/builder-fees/refresh`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ chainId, assetAddress: token, beneficiary }),
+    });
+    const { result } = await this.json<{ result: unknown }>(res, "builder fees refresh");
+    return BuilderFeesSchema.parse(result);
   }
 }
 

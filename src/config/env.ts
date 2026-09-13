@@ -61,6 +61,14 @@ const EnvSchema = z.object({
     .default("5000")
     .transform((v) => Number(v))
     .pipe(z.number().int().positive()),
+  /** Local dashboard API port; the server only ever binds 127.0.0.1. */
+  DASHBOARD_PORT: z
+    .string()
+    .default("4780")
+    .transform((v) => Number(v))
+    .pipe(z.number().int().min(1).max(65535)),
+  /** Built React app served by the dashboard server; relative to the working directory like STATE_DIR. */
+  DASHBOARD_STATIC_DIR: z.string().default("web/dist"),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

@@ -1,0 +1,432 @@
+import { stat } from "node:fs/promises";
+import { getAddress, isAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import type { Pair } from "../config/pairs.js";
+import type { Logger } from "../logger.js";
+import type { LongApi } from "../long/api.js";
+import { activePool, type BuilderFees, type LongAsset } from "../long/assets.js";
+import { longTokenImageUrl, longTokenUrl, ROBINHOOD_EXPLORER_URL } from "../long/constants.js";
+import { ERC20_ABI } from "../long/fees.js";
+import { readState, stateFile, type LaunchRecord } from "../store/state.js";
+import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
+import type { EthUsdSource } from "./prices.js";
+import type { DashboardStore } from "./store.js";
+import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView } from "./types.js";
+
+export interface PortfolioDeps {
+  publicClient: PublicClient;
+  wallet: Address;
+  api: LongApi;
+  stateDir: string;
+  store: DashboardStore;
+  prices: EthUsdSource;
+  pairs: Pair[];
+  log: Logger;
+}
+
+interface Cached<T> {
+  at: number;
+  value: T;
+}
+
+type Settled<T> = { ok: true; value: T } | { ok: false; error: string };
+
+const PORTFOLIO_TTL_MS = 10_000;
+const ASSET_TTL_MS = 30_000;
+const FEES_TTL_MS = 15_000;
+const CONCURRENCY = 4;
+
+async function settle<T>(p: Promise<T>): Promise<Settled<T>> {
+  try {
+    return { ok: true, value: await p };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** `Promise.all` with at most `limit` tasks in flight, preserving order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i] as T);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/** The launches that produced a real token on chain, one per token address (latest record wins). */
+export function liveLaunches(launches: readonly LaunchRecord[]): LaunchRecord[] {
+  const byToken = new Map<string, LaunchRecord>();
+  for (const l of launches) {
+    if (l.dryRun || l.error || !l.tokenAddress || !isAddress(l.tokenAddress)) continue;
+    byToken.set(l.tokenAddress.toLowerCase(), l);
+  }
+  return [...byToken.values()].sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+}
+
+interface TokenSources {
+  launch: LaunchRecord;
+  address: Address;
+  pair: TokenView["pair"];
+  asset: Settled<LongAsset | null>;
+  fees: Settled<BuilderFees>;
+}
+
+/**
+ * Joins the bot's launch log with long.xyz market data, creator-fee balances, on-chain balances and gas receipts
+ * into the `Portfolio` the UI renders. Every external source is fetched independently and cached, so one flaky
+ * upstream degrades a field instead of the page.
+ */
+export class PortfolioService {
+  private readonly assetCache = new Map<string, Cached<LongAsset | null>>();
+  private readonly feesCache = new Map<string, Cached<BuilderFees>>();
+  private portfolio: Cached<Portfolio> | undefined;
+  private inflight: Promise<Portfolio> | undefined;
+  private stateCache: { mtimeMs: number; launches: LaunchRecord[] } | undefined;
+
+  constructor(private readonly d: PortfolioDeps) {}
+
+  get wallet(): Address {
+    return this.d.wallet;
+  }
+
+  /** The bot's launch log, re-read only when state.json changed on disk. */
+  async launches(): Promise<LaunchRecord[]> {
+    let mtimeMs = -1;
+    try {
+      mtimeMs = (await stat(stateFile(this.d.stateDir))).mtimeMs;
+    } catch {
+      /* missing file reads as empty below */
+    }
+    if (this.stateCache && this.stateCache.mtimeMs === mtimeMs) return this.stateCache.launches;
+    const launches = [...(await readState(this.d.stateDir)).launches];
+    this.stateCache = { mtimeMs, launches };
+    return launches;
+  }
+
+  async liveLaunches(): Promise<LaunchRecord[]> {
+    return liveLaunches(await this.launches());
+  }
+
+  async findLaunch(token: string): Promise<LaunchRecord | undefined> {
+    if (!isAddress(token)) return undefined;
+    const t = token.toLowerCase();
+    return (await this.liveLaunches()).find((l) => l.tokenAddress?.toLowerCase() === t);
+  }
+
+  /** Drops cached long.xyz data for one token (or all) so the next request hits upstream. */
+  invalidate(token?: string): void {
+    this.portfolio = undefined;
+    if (token) {
+      this.assetCache.delete(token.toLowerCase());
+      this.feesCache.delete(token.toLowerCase());
+    } else {
+      this.assetCache.clear();
+      this.feesCache.clear();
+    }
+  }
+
+  async getPortfolio(fresh = false): Promise<Portfolio> {
+    if (!fresh && this.portfolio && Date.now() - this.portfolio.at < PORTFOLIO_TTL_MS) return this.portfolio.value;
+    if (!this.inflight) {
+      if (fresh) this.invalidate();
+      this.inflight = this.build()
+        .then((value) => {
+          this.portfolio = { at: Date.now(), value };
+          return value;
+        })
+        .finally(() => {
+          this.inflight = undefined;
+        });
+    }
+    return this.inflight;
+  }
+
+  async getToken(token: string): Promise<TokenView | undefined> {
+    const launch = await this.findLaunch(token);
+    if (!launch) return undefined;
+    this.invalidate(token);
+    const portfolio = await this.getPortfolio(true);
+    return portfolio.tokens.find((t) => t.address.toLowerCase() === token.toLowerCase());
+  }
+
+  private pairFor(launch: LaunchRecord, asset: LongAsset | null): TokenView["pair"] {
+    const known = this.d.pairs.find((p) => p.symbol === launch.pairSymbol);
+    if (known)
+      return { symbol: known.symbol, name: known.name, address: getAddress(known.address), decimals: known.decimals };
+    const numeraire = asset?.asset_numeraire_address;
+    return {
+      symbol: launch.pairSymbol,
+      name: launch.pairSymbol,
+      address: numeraire && isAddress(numeraire) ? getAddress(numeraire) : zeroAddress,
+      decimals: 18,
+    };
+  }
+
+  private async asset(address: Address): Promise<LongAsset | null> {
+    const key = address.toLowerCase();
+    const hit = this.assetCache.get(key);
+    if (hit && Date.now() - hit.at < ASSET_TTL_MS) return hit.value;
+    const value = await this.d.api.getAssetDetails(address);
+    this.assetCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  private async fees(address: Address): Promise<BuilderFees> {
+    const key = address.toLowerCase();
+    const hit = this.feesCache.get(key);
+    if (hit && Date.now() - hit.at < FEES_TTL_MS) return hit.value;
+    const value = await this.d.api.getBuilderFees(address, this.d.wallet);
+    this.feesCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  /** Gas paid for a transaction, from the store or the chain (then stored for good). */
+  private async gasWei(txHash: string | null): Promise<bigint | null> {
+    if (!txHash) return null;
+    const cached = this.d.store.getReceipt(txHash);
+    if (cached) return BigInt(cached.gasWei);
+    try {
+      const receipt = await this.d.publicClient.getTransactionReceipt({ hash: txHash as Hex });
+      const gas = gasWeiOf(receipt);
+      this.d.store.putReceipt(txHash, {
+        gasUsed: receipt.gasUsed.toString(),
+        effectiveGasPrice: receipt.effectiveGasPrice.toString(),
+        gasWei: gas.toString(),
+        status: receipt.status,
+        blockNumber: receipt.blockNumber.toString(),
+      });
+      return gas;
+    } catch (err) {
+      this.d.log.warn({ err: (err as Error).message, txHash }, "receipt lookup failed");
+      return null;
+    }
+  }
+
+  private async balances(addresses: Address[]): Promise<Map<string, bigint>> {
+    const out = new Map<string, bigint>();
+    if (addresses.length === 0) return out;
+    const results = await this.d.publicClient.multicall({
+      contracts: addresses.map((address) => ({
+        address,
+        abi: ERC20_ABI,
+        functionName: "balanceOf" as const,
+        args: [this.d.wallet] as const,
+      })),
+      allowFailure: true,
+    });
+    results.forEach((r, i) => {
+      const address = addresses[i];
+      if (address && r.status === "success") out.set(address.toLowerCase(), r.result);
+    });
+    return out;
+  }
+
+  private async build(): Promise<Portfolio> {
+    const launches = await this.launches();
+    const live = liveLaunches(launches);
+    const withTx = launches.filter((l) => !l.dryRun && l.txHash);
+
+    const [ethUsd, ethBalanceWei, launchGas, sources] = await Promise.all([
+      this.d.prices.get(),
+      this.d.publicClient.getBalance({ address: this.d.wallet }),
+      mapLimit(withTx, CONCURRENCY, (l) => this.gasWei(l.txHash)),
+      mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
+        const address = getAddress(launch.tokenAddress as string);
+        const [asset, fees] = await Promise.all([settle(this.asset(address)), settle(this.fees(address))]);
+        return { launch, address, pair: this.pairFor(launch, asset.ok ? asset.value : null), asset, fees };
+      }),
+    ]);
+
+    const numeraires = new Map<string, TokenView["pair"]>();
+    for (const s of sources) if (s.pair.address !== zeroAddress) numeraires.set(s.pair.address.toLowerCase(), s.pair);
+    let balances = new Map<string, bigint>();
+    let balanceError: string | null = null;
+    try {
+      balances = await this.balances([
+        ...sources.map((s) => s.address),
+        ...[...numeraires.values()].map((p) => p.address),
+      ]);
+    } catch (err) {
+      balanceError = `balances: ${(err as Error).message}`;
+    }
+
+    // One USD price per numeraire, derived from any of its pools that long.xyz has priced.
+    const numerairePrices = new Map<string, number>();
+    for (const s of sources) {
+      if (!s.asset.ok || !s.asset.value) continue;
+      const pool = activePool(s.asset.value);
+      const price = pool
+        ? numeraireUsd(
+            {
+              fdvUsdScaled: pool.pool_current_fdv_usd,
+              fdvRaw: pool.pool_current_fdv,
+              priceUsd: pool.pool_market_data?.pool_price ?? null,
+              priceRaw: pool.pool_current_price,
+            },
+            s.pair.decimals,
+          )
+        : null;
+      const key = s.pair.address.toLowerCase();
+      if (price !== null && !numerairePrices.has(key)) numerairePrices.set(key, price);
+    }
+
+    const launchGasByTx = new Map<string, bigint | null>();
+    withTx.forEach((l, i) => launchGasByTx.set((l.txHash as string).toLowerCase(), launchGas[i] ?? null));
+
+    const tokens = sources.map((s) => this.tokenView(s, balances, numerairePrices, launchGasByTx, balanceError));
+
+    const numeraireHoldings: NumeraireHolding[] = [...numeraires.values()].map((p) => {
+      const balance = balances.get(p.address.toLowerCase()) ?? 0n;
+      const price = numerairePrices.get(p.address.toLowerCase());
+      return {
+        symbol: p.symbol,
+        address: p.address,
+        decimals: p.decimals,
+        balance: balance.toString(),
+        usd: price === undefined ? (balance === 0n ? 0 : null) : unitsToNumber(balance, p.decimals) * price,
+      };
+    });
+
+    const gasWeiLaunches = sumBig(launchGas);
+    const gasWeiClaims = this.d.store.claimGasWei;
+    const totals = summarize({
+      ethBalanceWei,
+      ethUsd,
+      claimedUsd: tokens.reduce((sum, t) => sum + (t.fees?.claimedUsd ?? 0), 0),
+      unclaimedUsd: tokens.reduce((sum, t) => sum + (t.fees?.unclaimedUsd ?? 0), 0),
+      tokenHoldingsUsd: tokens.map((t) => t.holdings.tokenUsd),
+      numeraireHoldingsUsd: numeraireHoldings.map((n) => n.usd),
+      gasWeiLaunches,
+      gasWeiClaims,
+    });
+
+    return {
+      summary: {
+        wallet: this.d.wallet,
+        ethBalanceWei: ethBalanceWei.toString(),
+        ethUsd,
+        ethBalanceUsd: totals.ethBalanceUsd,
+        claimedUsd: tokens.reduce((sum, t) => sum + (t.fees?.claimedUsd ?? 0), 0),
+        unclaimedUsd: tokens.reduce((sum, t) => sum + (t.fees?.unclaimedUsd ?? 0), 0),
+        holdingsUsd: totals.holdingsUsd,
+        numeraires: numeraireHoldings.filter((n) => n.balance !== "0"),
+        gasWeiLaunches: gasWeiLaunches.toString(),
+        gasWeiClaims: gasWeiClaims.toString(),
+        gasUsd: totals.gasUsd,
+        netUsd: totals.netUsd,
+        tokenCount: tokens.length,
+        failedLaunches: launches.filter((l) => !l.dryRun && l.error).length,
+        generatedAt: new Date().toISOString(),
+      },
+      tokens,
+    };
+  }
+
+  private tokenView(
+    s: TokenSources,
+    balances: Map<string, bigint>,
+    numerairePrices: Map<string, number>,
+    launchGasByTx: Map<string, bigint | null>,
+    balanceError: string | null,
+  ): TokenView {
+    const errors: string[] = [];
+    if (balanceError) errors.push(balanceError);
+    const asset = s.asset.ok ? s.asset.value : null;
+    if (!s.asset.ok) errors.push(`long.xyz asset: ${s.asset.error}`);
+    if (!s.fees.ok) errors.push(`long.xyz fees: ${s.fees.error}`);
+
+    const pool = asset ? activePool(asset) : null;
+    const base = pool?.base_token ?? null;
+    const market: MarketView | null = asset
+      ? {
+          status: asset.asset_status ?? null,
+          pool: asset.asset_current_pool ?? null,
+          priceUsd: pool?.pool_market_data?.pool_price ?? null,
+          marketCapUsd: pool?.pool_market_data?.pool_market_cap ?? null,
+          fdvUsd:
+            pool?.pool_current_fdv_usd === null || pool?.pool_current_fdv_usd === undefined
+              ? null
+              : pool.pool_current_fdv_usd / 1e18,
+          volume24hUsd:
+            pool?.pool_market_data?.pool_volume_usd_24h ??
+            (pool?.pool_volume_24h_usd === null || pool?.pool_volume_24h_usd === undefined
+              ? null
+              : pool.pool_volume_24h_usd / 1e18),
+          priceChange24h: pool?.pool_market_data?.pool_price_change_24h ?? null,
+          poolId: pool?.pool_id && /^0x[0-9a-fA-F]{64}$/.test(pool.pool_id) ? (pool.pool_id as Hex) : null,
+        }
+      : null;
+
+    // Uniswap v4 orders the pool currencies by address, so currency0 is whichever of token and numeraire is lower.
+    const tokenIsCurrency0 = s.address.toLowerCase() < s.pair.address.toLowerCase();
+    const fees: FeesView | null = s.fees.ok
+      ? {
+          available: s.fees.value.available,
+          claimedUsd: usdFromScaled(s.fees.value.claimed_usd_scaled),
+          unclaimedUsd: usdFromScaled(s.fees.value.unclaimed_usd_scaled),
+          claimed0: s.fees.value.claimed_fees0,
+          claimed1: s.fees.value.claimed_fees1,
+          unclaimed0: s.fees.value.unclaimed_fees0,
+          unclaimed1: s.fees.value.unclaimed_fees1,
+          claimedToken: tokenIsCurrency0 ? s.fees.value.claimed_fees0 : s.fees.value.claimed_fees1,
+          claimedNumeraire: tokenIsCurrency0 ? s.fees.value.claimed_fees1 : s.fees.value.claimed_fees0,
+          unclaimedToken: tokenIsCurrency0 ? s.fees.value.unclaimed_fees0 : s.fees.value.unclaimed_fees1,
+          unclaimedNumeraire: tokenIsCurrency0 ? s.fees.value.unclaimed_fees1 : s.fees.value.unclaimed_fees0,
+          fetchedAt: new Date().toISOString(),
+        }
+      : null;
+
+    const tokenBalance = balances.get(s.address.toLowerCase()) ?? 0n;
+    const numeraireBalance = balances.get(s.pair.address.toLowerCase()) ?? 0n;
+    const numerairePrice = numerairePrices.get(s.pair.address.toLowerCase());
+    const holdings: HoldingsView = {
+      tokenBalance: tokenBalance.toString(),
+      tokenUsd:
+        tokenBalance === 0n
+          ? 0
+          : market?.priceUsd === null || market?.priceUsd === undefined
+            ? null
+            : unitsToNumber(tokenBalance, base?.token_decimals ?? 18) * market.priceUsd,
+      numeraireBalance: numeraireBalance.toString(),
+      numeraireUsd:
+        numeraireBalance === 0n
+          ? 0
+          : numerairePrice === undefined
+            ? null
+            : unitsToNumber(numeraireBalance, s.pair.decimals) * numerairePrice,
+    };
+
+    const xLink = base?.token_uri_data?.social_links?.find((l) => l.label.toLowerCase() === "x")?.url ?? null;
+    const txHash = s.launch.txHash ? (s.launch.txHash as Hex) : null;
+    const gas = txHash ? launchGasByTx.get(txHash.toLowerCase()) : null;
+
+    return {
+      address: s.address,
+      ticker: s.launch.ticker || base?.token_symbol || "?",
+      name: s.launch.name || base?.token_name || s.launch.ticker,
+      imageUrl: base?.token_image_public_url ?? longTokenImageUrl(s.address),
+      pair: s.pair,
+      links: {
+        tweet: s.launch.tweetUrl,
+        long: longTokenUrl(s.address),
+        explorer: txHash ? `${ROBINHOOD_EXPLORER_URL}/tx/${txHash}` : `${ROBINHOOD_EXPLORER_URL}/address/${s.address}`,
+        x: xLink && xLink !== s.launch.tweetUrl ? xLink : null,
+      },
+      launch: {
+        txHash,
+        startedAt: s.launch.startedAt,
+        handle: s.launch.handle,
+        gasWei: gas === null || gas === undefined ? null : gas.toString(),
+      },
+      market,
+      fees,
+      holdings,
+      claim: this.d.store.latestClaimFor(s.address) ?? null,
+      errors,
+    };
+  }
+}
