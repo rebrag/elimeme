@@ -20,14 +20,14 @@
 # Cooldowns: `cooldownMinutes` is per author handle, `ruleCooldownMinutes` is per rule (one coin per topic per window).
 # Caps: `maxPerHour` / `maxPerDay` are hard ceilings across everything.
 defaults:
-  cooldownMinutes: 10
-  ruleCooldownMinutes: 30
+  cooldownMinutes: 1
+  ruleCooldownMinutes: 1
   includeReplies: false
   includeRetweets: false
   includeQuotes: false
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
-  maxPerHour: 6
-  maxPerDay: 20
+  maxPerHour: 15
+  maxPerDay: 200
 
 rules:
   # Elon: every post, reply, and quote. Replies are named together with the post they answer, and each coin gets
