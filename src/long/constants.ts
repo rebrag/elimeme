@@ -25,6 +25,9 @@ export const AIRLOCK_ADDRESS = "0xeb7C034704eF8Dcd2D32324c1545f62fB4aD0862" as c
 /** Initializers to probe with `getState(asset)`, in order; the Airlock's `getAssetData` is the fallback. */
 export const INITIALIZER_CANDIDATES = [DOPPLER_HOOK_INITIALIZER_ADDRESS] as const;
 
+/** Relay's public API; a Relay-routed swap is confirmed through its intent status endpoint after the tx lands. */
+export const RELAY_API_URL = "https://api.relay.link";
+
 /** Token images are re-hosted by long.xyz under the lowercased asset address. */
 export const LONG_TOKEN_IMAGE_BASE = "https://storage.long.xyz/tokens";
 export function longTokenUrl(address: string): string {

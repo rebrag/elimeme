@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -63,6 +63,19 @@ describe("DashboardStore", () => {
     expect(again.getReceipt("0xab")?.gasWei).toBe("2");
     expect(again.findClaim("a")?.status).toBe("pending");
     expect(again.ethUsd?.price).toBe(2500);
+  });
+
+  it("carries fields it does not know through a write, so an older build cannot erase a newer one's data", async () => {
+    await writeFile(
+      join(dir, "dashboard.json"),
+      JSON.stringify({ version: 1, receipts: {}, claims: [], futureThing: [{ keep: true }] }),
+      "utf8",
+    );
+    const store = await open();
+    store.setEthUsd(1);
+    await store.flush();
+    const raw = JSON.parse(await readFile(join(dir, "dashboard.json"), "utf8")) as { futureThing: unknown };
+    expect(raw.futureThing).toEqual([{ keep: true }]);
   });
 
   it("tracks the latest and pending claim per token, newest first", async () => {

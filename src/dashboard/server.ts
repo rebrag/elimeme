@@ -7,7 +7,8 @@ import type { Logger } from "../logger.js";
 import { ROBINHOOD_CHAIN_ID } from "../long/constants.js";
 import { ClaimError, type ClaimService } from "./claims.js";
 import type { PortfolioService } from "./service.js";
-import type { ApiError, HealthView } from "./types.js";
+import { SwapError, type SwapService } from "./swaps.js";
+import type { ApiError, HealthView, SwapRequest } from "./types.js";
 
 /** Browsers cannot add this header from a plain form or cross-site request, which is what keeps claims local. */
 export const REQUEST_HEADER = "x-requested-with";
@@ -16,12 +17,32 @@ export const REQUEST_HEADER_VALUE = "elimeme-dashboard";
 export interface ServerDeps {
   portfolio: PortfolioService;
   claims: ClaimService;
+  swaps: SwapService;
   /** Also accepts a refresh of the long.xyz fee index; used by the Claim flow's manual refresh. */
   refreshFees: (token: Address) => Promise<unknown>;
   wallet: Address;
   staticDir: string;
   allowedOrigins: string[];
   log: Logger;
+}
+
+/** The body of a swap request; field validation happens in the service so every caller gets the same errors. */
+async function swapRequest(body: Promise<unknown>): Promise<SwapRequest> {
+  let parsed: unknown;
+  try {
+    parsed = await body;
+  } catch {
+    throw new SwapError("Request body must be JSON", 400, "invalid_body");
+  }
+  if (!parsed || typeof parsed !== "object") throw new SwapError("Request body must be an object", 400, "invalid_body");
+  const { token, amount, slippageBps } = parsed as Record<string, unknown>;
+  const out: SwapRequest = { token: typeof token === "string" ? token : "" };
+  // Anything that is not a string or a number is passed on as an empty string so the service rejects it.
+  if (amount !== undefined) {
+    out.amount = typeof amount === "string" ? amount : typeof amount === "number" ? String(amount) : "";
+  }
+  if (slippageBps !== undefined) out.slippageBps = Number(slippageBps);
+  return out;
 }
 
 export function createDashboardApp(d: ServerDeps): Hono {
@@ -79,12 +100,32 @@ export function createDashboardApp(d: ServerDeps): Hono {
     return c.json(claim);
   });
 
+  app.get("/api/swaps", async (c) => c.json(await d.swaps.list()));
+
+  app.post("/api/swaps/quote", async (c) => c.json(await d.swaps.quote(await swapRequest(c.req.json()))));
+
+  app.post("/api/swaps", async (c) => {
+    const swap = await d.swaps.start(await swapRequest(c.req.json()));
+    return c.json({ swap }, 202);
+  });
+
+  app.get("/api/swaps/:id", async (c) => {
+    const swap = await d.swaps.get(c.req.param("id"));
+    if (!swap) return c.json<ApiError>({ error: "Unknown swap", code: "unknown_swap" }, 404);
+    return c.json(swap);
+  });
+
   app.all("/api/*", (c) => c.json<ApiError>({ error: "Not found", code: "not_found" }, 404));
 
   app.onError((err, c) => {
     if (err instanceof ClaimError) {
       const body: ApiError = { error: err.message, code: err.code };
       if (err.claim) body.claim = err.claim;
+      return c.json(body, err.status);
+    }
+    if (err instanceof SwapError) {
+      const body: ApiError = { error: err.message, code: err.code };
+      if (err.swap) body.swap = err.swap;
       return c.json(body, err.status);
     }
     d.log.error({ err: err.message, path: c.req.path }, "dashboard request failed");

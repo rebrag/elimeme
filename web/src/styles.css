@@ -801,6 +801,11 @@ button {
   border-color: rgba(61, 220, 132, 0.3);
 }
 
+.btn--sm {
+  padding: 5px 12px;
+  font-size: 13px;
+}
+
 .btn--ghost {
   background: transparent;
   color: var(--muted);
@@ -840,6 +845,11 @@ button {
   border: 2px solid rgba(6, 42, 21, 0.3);
   border-top-color: #062a15;
   animation: spin 800ms linear infinite;
+}
+
+.spinner--light {
+  border-color: rgba(232, 238, 245, 0.25);
+  border-top-color: var(--text);
 }
 
 .spin {
@@ -959,6 +969,152 @@ button {
   color: var(--text);
 }
 
+/* Convert-to-ETH panel */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 7, 11, 0.7);
+  backdrop-filter: blur(4px);
+  animation: fade-in 120ms ease;
+}
+
+.modal__dialog {
+  width: min(880px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  border-color: var(--border-strong);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  animation: rise 160ms ease;
+}
+
+.convert {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.convert__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.convert__title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.convert__intro {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 62ch;
+}
+
+.convert__empty {
+  color: var(--muted);
+  padding: 24px 0;
+  text-align: center;
+}
+
+.convert__table td {
+  vertical-align: middle;
+}
+
+.convert__table th:last-child,
+.convert__action {
+  text-align: right;
+}
+
+.convert__asset {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.convert__symbol {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.convert__quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.convert__quote > .mono {
+  white-space: nowrap;
+}
+
+.convert__quote-sub {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.convert__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.convert__status--ok {
+  color: var(--accent-text);
+}
+
+.convert__status--error {
+  color: var(--down);
+  white-space: normal;
+  max-width: 320px;
+  font-size: 12px;
+}
+
+.convert__status + .convert__status {
+  margin-left: 8px;
+}
+
+.convert__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.convert__total {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.convert__total-text {
+  font-size: 14px;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 /* Banner, empty, skeleton */
 
 .banner {
@@ -1050,5 +1206,58 @@ button {
 
   .claim .btn {
     justify-content: center;
+  }
+
+  .modal {
+    padding: 12px;
+    align-items: end;
+  }
+
+  .modal__dialog {
+    max-height: calc(100vh - 24px);
+  }
+
+  .convert {
+    padding: 16px;
+  }
+
+  /* Balance goes; the dollar value says the same thing in less room, and the quote and Sell must stay on screen. */
+  .convert__table th:nth-child(2),
+  .convert__table td:nth-child(2) {
+    display: none;
+  }
+
+  .convert__table th,
+  .convert__table td {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .convert__asset {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .convert__table td:nth-child(4) {
+    white-space: normal;
+  }
+
+  .convert__quote-sub {
+    white-space: normal;
+    max-width: 150px;
+  }
+
+  .convert__status--error {
+    max-width: 160px;
+  }
+
+  .convert__foot,
+  .convert__total {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .convert__total-text {
+    text-align: center;
   }
 }

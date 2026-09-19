@@ -79,6 +79,14 @@ export function liveLaunches(launches: readonly LaunchRecord[]): LaunchRecord[] 
   return [...byToken.values()].sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
 }
 
+export interface KnownAsset {
+  address: Address;
+  symbol: string;
+  decimals: number;
+  /** A coin the bot launched, or a stock token it launched against. */
+  kind: "token" | "numeraire";
+}
+
 interface TokenSources {
   launch: LaunchRecord;
   address: Address;
@@ -130,6 +138,30 @@ export class PortfolioService {
     if (!isAddress(token)) return undefined;
     const t = token.toLowerCase();
     return (await this.liveLaunches()).find((l) => l.tokenAddress?.toLowerCase() === t);
+  }
+
+  /**
+   * Every ERC-20 the wallet can end up holding from its launches: each launched token and each pair it was launched
+   * against. Fee claims pay out in exactly these, so they are the assets the dashboard will sell.
+   */
+  async knownAssets(): Promise<Map<string, KnownAsset>> {
+    const out = new Map<string, KnownAsset>();
+    for (const launch of await this.liveLaunches()) {
+      const token = getAddress(launch.tokenAddress as string);
+      const asset = this.assetCache.get(token.toLowerCase())?.value ?? null;
+      const symbol = launch.ticker || asset?.auction_pool?.base_token?.token_symbol || "?";
+      out.set(token.toLowerCase(), { address: token, symbol, decimals: 18, kind: "token" });
+      const pair = this.pairFor(launch, asset);
+      if (pair.address !== zeroAddress && !out.has(pair.address.toLowerCase())) {
+        out.set(pair.address.toLowerCase(), {
+          address: pair.address,
+          symbol: pair.symbol,
+          decimals: pair.decimals,
+          kind: "numeraire",
+        });
+      }
+    }
+    return out;
   }
 
   /** Drops cached long.xyz data for one token (or all) so the next request hits upstream. */
@@ -336,6 +368,8 @@ export class PortfolioService {
 
     const gasWeiLaunches = sumBig(launchGas);
     const gasWeiClaims = this.d.store.claimGasWei;
+    const gasWeiSwaps = this.d.store.swapGasWei;
+    const receivedWeiSwaps = this.d.store.swapReceivedWei;
     const totals = summarize({
       ethBalanceWei,
       ethUsd,
@@ -345,6 +379,8 @@ export class PortfolioService {
       numeraireHoldingsUsd: numeraireHoldings.map((n) => n.usd),
       gasWeiLaunches,
       gasWeiClaims,
+      gasWeiSwaps,
+      receivedWeiSwaps,
     });
 
     return {
@@ -359,7 +395,10 @@ export class PortfolioService {
         numeraires: numeraireHoldings.filter((n) => n.balance !== "0"),
         gasWeiLaunches: gasWeiLaunches.toString(),
         gasWeiClaims: gasWeiClaims.toString(),
+        gasWeiSwaps: gasWeiSwaps.toString(),
         gasUsd: totals.gasUsd,
+        soldWei: receivedWeiSwaps.toString(),
+        soldUsd: totals.soldUsd,
         netUsd: totals.netUsd,
         tokenCount: tokens.length,
         failedLaunches: launches.filter((l) => !l.dryRun && l.error).length,

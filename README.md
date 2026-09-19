@@ -142,6 +142,13 @@ The bot refuses to start live if any startup check fails.
 
 A local web page for the hot wallet: balance, creator-fee income, gas spent, net P&L, one card per launched token, and a Claim button that collects the token's creator fees.
 
+Claims pay out in the launched coin plus its stock token, neither of which pays for the next launch.
+The "Convert to ETH" button lists everything the wallet holds from launches and claims with a live quote each, and sells any of them (or all of them) for ETH, the coin that funds launches.
+Quotes and calldata come from long.xyz's own router (`POST /swap-quote/best`, which picks the best of Relay, Rialto and 0x), the same path the app's Sell button uses, at 1% slippage.
+Routers sometimes quote more than a thin Doppler pool really pays and then reject their own swap ("Return amount is not enough"); the dashboard simulates before sending and, on that revert, re-quotes at 2%, 3% and finally 5% slippage before giving up, recording the tolerance the sale went through with.
+The dashboard sends the approval and the swap from the hot wallet one after another, waits for each receipt, records the gas under "Gas spent", and lists every sale with the ETH it actually received under "Conversions to ETH".
+Only tokens from the bot's own launches (coins and their pairs) can be sold this way.
+
 ```bash
 npm run dashboard        # build the UI, then serve it at http://127.0.0.1:4780
 npm run dashboard:api    # API only; pair with the next line while working on the UI
