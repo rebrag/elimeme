@@ -39,7 +39,7 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
   return (
     <article className="card token-card" data-address={token.address}>
       <header className="token-card__head">
-        <TokenImage src={token.imageUrl} ticker={token.ticker} />
+        <TokenImage src={token.imageUrl} ticker={token.ticker} name={token.name} />
         <div className="token-card__title">
           <div className="token-card__ticker-row">
             <h3 className="token-card__ticker">${token.ticker}</h3>
