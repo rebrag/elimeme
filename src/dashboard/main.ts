@@ -4,9 +4,12 @@
  * Binds 127.0.0.1 only; the private key never leaves this process.
  *   npm run dashboard          build the UI, then serve it at http://127.0.0.1:4780
  *   npm run dashboard:api      API only (pair with `npm run dashboard:web` for hot reload)
+ * From a linked git worktree the ports shift by a per-worktree offset so two dashboards never collide; PORT or
+ * DASHBOARD_PORT still override (see src/config/ports.ts).
  */
 import { serve } from "@hono/node-server";
 import { loadEnv } from "../config/env.js";
+import { loopbackOrigins } from "../config/ports.js";
 import { loadPairs } from "../config/pairs.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
@@ -62,7 +65,7 @@ async function main(): Promise<void> {
     log,
     queue,
   });
-  const port = env.DASHBOARD_PORT;
+  const { api: port, web: webPort, worktree } = env.ports;
   const app = createDashboardApp({
     portfolio,
     claims,
@@ -70,17 +73,26 @@ async function main(): Promise<void> {
     refreshFees: (token) => api.refreshBuilderFees(token, wallet),
     wallet,
     staticDir: env.DASHBOARD_STATIC_DIR,
-    allowedOrigins: [
-      `http://127.0.0.1:${port}`,
-      `http://localhost:${port}`,
-      "http://127.0.0.1:5173",
-      "http://localhost:5173",
-    ],
+    allowedOrigins: loopbackOrigins(env.ports),
     log,
   });
 
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
-    log.info({ wallet, stateDir: env.STATE_DIR }, `dashboard listening on http://127.0.0.1:${info.port}`);
+    log.info(
+      { wallet, stateDir: env.STATE_DIR, worktree, webPort },
+      `dashboard listening on http://127.0.0.1:${info.port}`,
+    );
+  });
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") {
+      log.error(
+        { port },
+        "port already in use (another dashboard, maybe from a different worktree?); set DASHBOARD_PORT to pick another",
+      );
+    } else {
+      log.error({ err }, "dashboard server error");
+    }
+    process.exit(1);
   });
 
   const shutdown = async (signal: string) => {
