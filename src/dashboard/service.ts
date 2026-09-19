@@ -251,6 +251,8 @@ export class PortfolioService {
       text: tweet.text,
       authorName: tweet.authorName,
       authorHandle: tweet.authorHandle,
+      avatarUrl: tweet.avatarUrl ?? null,
+      createdAt: tweet.createdAt ?? null,
       mediaUrls: tweet.mediaUrls,
     });
   }

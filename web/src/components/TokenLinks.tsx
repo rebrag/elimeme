@@ -12,7 +12,7 @@ interface Props {
 export function TokenLinks({ links, tweet }: Props) {
   return (
     <div className="token-links" role="group" aria-label="Links">
-      <TweetTooltip tweet={tweet} url={links.tweet}>
+      <TweetTooltip tweet={tweet} url={links.tweet} postedAt={tweet?.createdAt}>
         {(hover) => (
           <a className="chip chip--link" href={links.tweet} target="_blank" rel="noopener noreferrer" {...hover}>
             <XIcon /> Tweet

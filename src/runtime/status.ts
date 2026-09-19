@@ -2,7 +2,25 @@
  * What a running bot says about itself. index.ts updates it as things happen; the heartbeat snapshots it into the
  * registry every second. Nothing here touches the disk.
  */
-import type { BotMode, CheckResult, InstancePhase, InstanceRecord, Settings } from "../dashboard/types.js";
+import type {
+  BotMode,
+  CheckResult,
+  FeedOutcome,
+  FeedTweet,
+  InstancePhase,
+  InstanceRecord,
+  Settings,
+} from "../dashboard/types.js";
+import type { TweetEvent } from "../feed/types.js";
+
+/** How many feed tweets the registry record keeps; the record is rewritten every second, so this stays small. */
+export const FEED_RECENT_LIMIT = 50;
+/** Tweet text longer than this is cut in the record; the dashboard preview clips it anyway. */
+const FEED_TEXT_LIMIT = 500;
+
+function clip(text: string): string {
+  return text.length > FEED_TEXT_LIMIT ? `${text.slice(0, FEED_TEXT_LIMIT - 1)}…` : text;
+}
 
 export type InstanceIdentity = Pick<
   InstanceRecord,
@@ -30,6 +48,8 @@ export class BotStatus {
   rules: InstanceRecord["rules"];
   feed: InstanceRecord["feed"] = { connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null };
   inFlight = 0;
+  /** Newest first. */
+  recentTweets: FeedTweet[] = [];
   checks: CheckResult[] = [];
   lastError: InstanceRecord["lastError"] = null;
 
@@ -84,9 +104,43 @@ export class BotStatus {
     this.feed = { ...this.feed, connected, connectedAt: connected ? at : this.feed.connectedAt, lastEventAt: at };
   }
 
-  tweetSeen(): void {
+  /** A tweet came off the feed: it joins the recent list as unmatched until `tweetOutcome` says otherwise. */
+  tweetSeen(tweet: TweetEvent): void {
     const at = this.stamp();
     this.feed = { ...this.feed, lastEventAt: at, lastTweetAt: at };
+    const entry: FeedTweet = {
+      id: tweet.id,
+      url: tweet.url,
+      text: clip(tweet.text),
+      authorName: tweet.authorName,
+      authorHandle: tweet.authorHandle,
+      avatarUrl: tweet.avatarUrl ?? null,
+      mediaUrls: tweet.mediaUrls.slice(0, 4),
+      kind: tweet.kind,
+      createdAt: tweet.createdAt.toISOString(),
+      receivedAt: tweet.receivedAt.toISOString(),
+      parent: tweet.parent
+        ? {
+            url: tweet.parent.url,
+            authorHandle: tweet.parent.authorHandle,
+            authorName: tweet.parent.authorName,
+            text: clip(tweet.parent.text),
+          }
+        : null,
+      rule: null,
+      outcome: "unmatched",
+      detail: null,
+    };
+    this.recentTweets = [entry, ...this.recentTweets.filter((t) => t.id !== tweet.id)].slice(0, FEED_RECENT_LIMIT);
+  }
+
+  /** What became of a tweet seen earlier; a tweet that already fell off the list is ignored. */
+  tweetOutcome(id: string, outcome: FeedOutcome, extra: { rule?: string; detail?: string | null } = {}): void {
+    this.recentTweets = this.recentTweets.map((t) =>
+      t.id === id
+        ? { ...t, outcome, rule: extra.rule ?? t.rule, detail: extra.detail === undefined ? t.detail : extra.detail }
+        : t,
+    );
   }
 
   launchStarted(): void {
@@ -119,6 +173,11 @@ export class BotStatus {
       rules: { ...this.rules },
       feed: { ...this.feed },
       inFlight: this.inFlight,
+      recentTweets: this.recentTweets.map((t) => ({
+        ...t,
+        mediaUrls: [...t.mediaUrls],
+        parent: t.parent ? { ...t.parent } : null,
+      })),
       checks: this.checks.map((c) => ({ ...c })),
       lastError: this.lastError ? { ...this.lastError } : null,
       build: { ...this.identity.build },

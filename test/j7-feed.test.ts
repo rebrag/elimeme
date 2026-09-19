@@ -23,6 +23,7 @@ describe("j7tracker payloads", () => {
     expect(t).toMatchObject({
       id: "2098867685312671894",
       authorHandle: "himgajria",
+      avatarUrl: "https://pbs.twimg.com/profile_images/2093715647473872896/7edfAcQp_400x400.jpg",
       authorName: "Him",
       kind: "original",
       url: "https://x.com/himgajria/status/2098867685312671894",

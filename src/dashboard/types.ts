@@ -4,6 +4,9 @@
  * Bigints travel as decimal strings; USD values are numbers, null when a price source was unavailable.
  */
 import type { Address, Hex } from "viem";
+import type { TweetKind } from "../feed/types.js";
+
+export type { TweetKind };
 
 export type ClaimStatus = "pending" | "confirmed" | "failed";
 
@@ -121,15 +124,23 @@ export interface HoldingsView {
   numeraireUsd: number | null;
 }
 
-/** The post that triggered a launch, as X's public embed endpoint describes it. */
-export interface TweetView {
+/** What a tweet preview needs: the fields the feed and X's public embed endpoint both provide. */
+export interface TweetContent {
   id: string;
   url: string;
   text: string;
   authorName: string;
   /** Handle without the @, lower-cased. */
   authorHandle: string;
+  /** Profile picture; null when the source did not carry one. */
+  avatarUrl: string | null;
   mediaUrls: string[];
+}
+
+/** The post that triggered a launch, as X's public embed endpoint describes it. */
+export interface TweetView extends TweetContent {
+  /** When it was posted; null when the embed payload did not say. */
+  createdAt: string | null;
   fetchedAt: string;
 }
 
@@ -257,6 +268,27 @@ export interface CheckResult {
 
 export type InstancePhase = "starting" | "running" | "stopping";
 
+/**
+ * What the bot did with a tweet it picked up from the feed. "unmatched" is where every tweet starts; a matching
+ * rule moves it through "launching" to "launched" or "failed", unless the mode or the guard stopped it first.
+ */
+export type FeedOutcome = "unmatched" | "paused" | "skipped" | "launching" | "launched" | "failed";
+
+/** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
+export interface FeedTweet extends TweetContent {
+  kind: TweetKind;
+  /** When it was posted, and when the feed delivered it. */
+  createdAt: string;
+  receivedAt: string;
+  /** The post a reply answers or a quote wraps; text is usually empty (the feed only names the author). */
+  parent: { url: string; authorHandle: string; authorName: string; text: string } | null;
+  /** Id of the rule that matched, or null when none did. */
+  rule: string | null;
+  outcome: FeedOutcome;
+  /** Why it was skipped, what launched (name and ticker), or the launch error. */
+  detail: string | null;
+}
+
 /** One running bot, as it describes itself in the machine-wide registry every second. */
 export interface InstanceRecord {
   version: 1;
@@ -303,6 +335,8 @@ export interface InstanceRecord {
     lastTweetAt: string | null;
   };
   inFlight: number;
+  /** The last tweets the feed delivered, newest first, capped by the bot (FEED_RECENT_LIMIT in runtime/status.ts). */
+  recentTweets: FeedTweet[];
   checks: CheckResult[];
   lastError: { at: string; message: string } | null;
   build: VersionInfo;

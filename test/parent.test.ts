@@ -13,7 +13,12 @@ const sample = {
   __typename: "Tweet",
   id_str: "2098858181510259151",
   text: "Maybe I will finally become a game designer",
-  user: { screen_name: "TylerAlterman", name: "Tyler" },
+  created_at: "2026-09-19T21:55:00.000Z",
+  user: {
+    screen_name: "TylerAlterman",
+    name: "Tyler",
+    profile_image_url_https: "https://pbs.twimg.com/profile_images/1/tyler_normal.jpg",
+  },
   photos: [{ url: "https://pbs.twimg.com/media/one.jpg", width: 1, height: 1 }],
   mediaDetails: [
     { type: "photo", media_url_https: "https://pbs.twimg.com/media/one.jpg" },
@@ -36,6 +41,8 @@ describe("syndication lookup", () => {
       url: "https://x.com/tyleralterman/status/2098858181510259151",
       authorHandle: "tyleralterman",
       authorName: "Tyler",
+      avatarUrl: "https://pbs.twimg.com/profile_images/1/tyler_normal.jpg",
+      createdAt: "2026-09-19T21:55:00.000Z",
       text: "Maybe I will finally become a game designer",
       mediaUrls: ["https://pbs.twimg.com/media/one.jpg"],
     });

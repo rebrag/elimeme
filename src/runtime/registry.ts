@@ -45,6 +45,34 @@ const VersionSchema = z
 
 const CheckSchema = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() }).loose();
 
+const FeedTweetSchema = z
+  .object({
+    id: z.string(),
+    url: z.string(),
+    text: z.string().default(""),
+    authorName: z.string().default(""),
+    authorHandle: z.string().default(""),
+    avatarUrl: nullableString,
+    mediaUrls: z.array(z.string()).default([]),
+    kind: z.enum(["original", "reply", "retweet", "quote", "external"]).catch("original"),
+    createdAt: z.string(),
+    receivedAt: z.string(),
+    parent: z
+      .object({
+        url: z.string(),
+        authorHandle: z.string(),
+        authorName: z.string().default(""),
+        text: z.string().default(""),
+      })
+      .loose()
+      .nullable()
+      .default(null),
+    rule: nullableString,
+    outcome: z.enum(["unmatched", "paused", "skipped", "launching", "launched", "failed"]).catch("unmatched"),
+    detail: nullableString,
+  })
+  .loose();
+
 /**
  * Lenient on purpose: a record from an older or newer build still lists, with blanks for what it lacks.
  * Only the fields the dashboard cannot do without are required.
@@ -99,6 +127,8 @@ export const InstanceRecordSchema = z
       .loose()
       .default({ connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null }),
     inFlight: z.number().int().default(0),
+    /** A list a newer build wrote in a shape this one cannot read is dropped, never the whole record. */
+    recentTweets: z.array(FeedTweetSchema).catch([]),
     checks: z.array(CheckSchema).default([]),
     lastError: z.object({ at: z.string(), message: z.string() }).nullable().default(null),
     build: VersionSchema.default({
