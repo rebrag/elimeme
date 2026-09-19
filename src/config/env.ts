@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 import type { Hex } from "viem";
+import { resolveDashboardPorts, type DashboardPorts } from "./ports.js";
 
 const hexKey = /^0x[0-9a-fA-F]{64}$/;
 
@@ -61,17 +62,14 @@ const EnvSchema = z.object({
     .default("5000")
     .transform((v) => Number(v))
     .pipe(z.number().int().positive()),
-  /** Local dashboard API port; the server only ever binds 127.0.0.1. */
-  DASHBOARD_PORT: z
-    .string()
-    .default("4780")
-    .transform((v) => Number(v))
-    .pipe(z.number().int().min(1).max(65535)),
   /** Built React app served by the dashboard server; relative to the working directory like STATE_DIR. */
   DASHBOARD_STATIC_DIR: z.string().default("web/dist"),
 });
 
-export type Env = z.infer<typeof EnvSchema>;
+export type Env = z.infer<typeof EnvSchema> & {
+  /** Local dashboard ports (PORT, DASHBOARD_PORT, DASHBOARD_WEB_PORT, or per-worktree defaults); see ports.ts. */
+  ports: DashboardPorts;
+};
 
 let cached: Env | undefined;
 
@@ -82,7 +80,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const issues = parsed.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Invalid environment:\n${issues}`);
   }
-  cached = parsed.data;
+  cached = { ...parsed.data, ports: resolveDashboardPorts(source) };
   return cached;
 }
 

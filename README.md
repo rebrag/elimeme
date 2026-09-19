@@ -150,7 +150,15 @@ npm run dashboard:web    # Vite dev server with hot reload at http://127.0.0.1:5
 
 The server reads the same `.env` as the bot (it needs the hot wallet key, the RPC URL and `STATE_DIR`), binds 127.0.0.1 only, and never sends the key to the browser.
 It only reads the bot's `state.json`; its own data (claim history, cached gas receipts, the last ETH price) lives in `STATE_DIR/dashboard.json`, so it can run next to a live bot.
-`DASHBOARD_PORT` changes the port.
+`DASHBOARD_PORT` and `DASHBOARD_WEB_PORT` change the ports; a `PORT` set by a launcher (the Claude Code preview does this when it has to pick a free port) wins over both.
+
+### Worktrees
+
+Started from a linked git worktree (`git worktree add`, or a Claude Code worktree session), both ports shift by an offset derived from the worktree's directory name, so a dashboard there never collides with the one running from the main checkout and always comes back on the same port.
+The startup log prints the URL and the worktree name.
+The Vite dev server and its `/api` proxy follow the same rule, so `npm run dashboard:web` in a worktree pairs with that worktree's API without any flags.
+Two worktrees can still draw the same offset (1 in 199); set `DASHBOARD_PORT` in that worktree's `.env` if it happens.
+`.claude/launch.json` keeps the preview on 4780 and lets it fall back to a free port when 4780 is taken.
 
 What the tiles mean:
 
