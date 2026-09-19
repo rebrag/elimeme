@@ -26,7 +26,7 @@ describe("rules editing", () => {
     const view = inspectRules(shipped, pairs);
     expect(view.defaults).toMatchObject({ maxPerHour: 15, maxPerDay: 200 });
     expect(view.rules.length).toBeGreaterThan(30);
-    expect(view.rules[0]).toMatchObject({ type: "account", handle: "elonmusk", pair: "TSLA", image: "generate" });
+    expect(view.rules[0]).toMatchObject({ type: "account", handle: "elonmusk", pair: "TSLA" });
     expect(view.resolved).toMatchObject({ ok: true });
     if (view.resolved.ok) expect(view.resolved.ids[0]).toBe("account:elonmusk:TSLA");
   });

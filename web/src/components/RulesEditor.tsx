@@ -173,6 +173,39 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
         </div>
       </div>
 
+      <div className="settings__foot">
+        <button className="btn btn--primary" type="button" onClick={submit} disabled={!dirty || rules.saving}>
+          {rules.saving ? <span className="spinner spinner--light" aria-hidden="true" /> : null}
+          {mode === "raw" ? "Save YAML" : "Save rules"}
+        </button>
+        <button
+          className="btn btn--ghost"
+          type="button"
+          disabled={!dirty || rules.saving}
+          onClick={() => {
+            setDraft(draftOf(view));
+            setRaw(view.raw);
+          }}
+        >
+          Reset
+        </button>
+        {mode === "table" && (
+          <button className="btn btn--ghost" type="button" onClick={add}>
+            + Add rule
+          </button>
+        )}
+        <span className="muted">
+          First match wins: the order here is the priority. Saves are validated before they touch the file.
+        </span>
+      </div>
+
+      {rules.notice && (
+        <div className="banner banner--error" role="alert">
+          <AlertIcon />
+          <span>{rules.notice}</span>
+        </div>
+      )}
+
       {overridden && (
         <div className="banner banner--warn">
           <AlertIcon />
@@ -363,39 +396,8 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
               </li>
             ))}
           </ol>
-          <button className="btn btn--ghost" type="button" onClick={add}>
-            + Add rule
-          </button>
         </>
       )}
-
-      {rules.notice && (
-        <div className="banner banner--error" role="alert">
-          <AlertIcon />
-          <span>{rules.notice}</span>
-        </div>
-      )}
-
-      <div className="settings__foot">
-        <button className="btn btn--primary" type="button" onClick={submit} disabled={!dirty || rules.saving}>
-          {rules.saving ? <span className="spinner spinner--light" aria-hidden="true" /> : null}
-          {mode === "raw" ? "Save YAML" : "Save rules"}
-        </button>
-        <button
-          className="btn btn--ghost"
-          type="button"
-          disabled={!dirty || rules.saving}
-          onClick={() => {
-            setDraft(draftOf(view));
-            setRaw(view.raw);
-          }}
-        >
-          Reset
-        </button>
-        <span className="muted">
-          First match wins: the order here is the priority. Saves are validated before they touch the file.
-        </span>
-      </div>
     </div>
   );
 }
