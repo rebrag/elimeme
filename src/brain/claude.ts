@@ -3,6 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { TweetEvent } from "../feed/types.js";
 import type { Pair } from "../config/pairs.js";
+import { live, type Live } from "../config/settings.js";
 import type { ImageBytes } from "./images.js";
 
 /** long.xyz accepts up to 40 characters for a coin name. */
@@ -89,14 +90,15 @@ export class Brain implements CoinNamer {
 
   constructor(
     apiKey: string,
-    private readonly model: string = "claude-opus-5",
+    /** A plain model id, or a thunk that reads the current setting. */
+    private readonly model: Live<string> = "claude-opus-5",
   ) {
     this.client = new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 });
   }
 
   async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea> {
     const res = await this.client.messages.parse({
-      model: this.model,
+      model: live(this.model),
       max_tokens: 1024,
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
       output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
@@ -117,7 +119,7 @@ export class Brain implements CoinNamer {
    */
   async inspectImage(image: ImageBytes): Promise<ImageCheck> {
     const res = await this.client.messages.parse({
-      model: this.model,
+      model: live(this.model),
       max_tokens: 256,
       output_config: { effort: "low", format: zodOutputFormat(ImageCheckSchema) },
       messages: [

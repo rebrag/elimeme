@@ -93,3 +93,26 @@ export function formatDate(iso: string | null | undefined): string {
   if (!iso) return NA;
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
+
+/** `1a2b3c4* main [worktree]`: short commit, a star for uncommitted changes, the branch, the worktree directory. */
+export function describeBuild(build: {
+  shortSha: string | null;
+  dirty: boolean | null;
+  branch: string | null;
+  worktree: string | null;
+}): string {
+  const parts = [`${build.shortSha ?? "unknown"}${build.dirty ? "*" : ""}`];
+  if (build.branch) parts.push(build.branch);
+  if (build.worktree) parts.push(`[${build.worktree}]`);
+  return parts.join(" ");
+}
+
+/** A duration in ms as "12s", "3m 05s" or "2h 14m". */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+}

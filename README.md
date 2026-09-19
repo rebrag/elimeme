@@ -116,6 +116,17 @@ The launcher fetches the parent's text and pictures through X's public embed end
 
 Refresh the pair list from the live site with `npm run extract-pairs`.
 
+The bot re-reads `rules.yaml` within a second of a change, so edits apply without a restart; a file that does not load is reported and the previous rules stay in force.
+The dashboard edits the file too (see below), keeping its comments and one-line rules.
+
+### Runtime settings
+
+`STATE_DIR/settings.json` holds what the dashboard can change while the bot runs: the mode (`live`, `dry-run`, `paused`), a global image policy, and the tuning knobs that used to be `.env`-only (`REUSE_MIN_ATH_MCAP`, the image timeouts, the Claude and image model names).
+The file is created from the `.env` values on first run; after that the file wins and the bot applies a change within a second.
+
+- `mode: live` only sends when the process was started with `LIVE=true`, and only after it has taken the machine-wide wallet lock and passed its wallet and Privy checks. A bot started with `LIVE=false` shows the request as refused and keeps dry-running; nothing in a browser can arm it.
+- `imageSource` overrides every rule's `image` mode. The default seed is `reuse` with `reuseMissPolicy: skip`: every coin borrows the logo of the best existing gmgn.ai coin with the same name, and when none qualifies the launch is skipped. Set it to `rules` to go back to per-rule modes.
+
 ## Running
 
 ```bash
@@ -159,6 +170,22 @@ The server reads the same `.env` as the bot (it needs the hot wallet key, the RP
 It only reads the bot's `state.json`; its own data (claim history, cached gas receipts, the last ETH price) lives in `STATE_DIR/dashboard.json`, so it can run next to a live bot.
 `DASHBOARD_PORT` and `DASHBOARD_WEB_PORT` change the ports; a `PORT` set by a launcher (the Claude Code preview does this when it has to pick a free port) wins over both.
 
+### The bot, from the dashboard
+
+The panel under the summary shows whether a bot is running on this state directory, which build it runs (commit, branch, worktree directory, a star for uncommitted changes) next to the dashboard's own, its mode, the feed connection, in-flight launches, the settings revision and rules file it has applied, its startup checks and its last error.
+Every bot on the machine appears, whichever checkout it was started from, because each one writes a heartbeat to `~/.elimeme/instances/<pid>.json` once a second (`ELIMEME_HOME` moves the directory).
+A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held by a bot only while it is effectively live, so two live bots can never share the hot wallet even from different worktrees and state directories; dry-run bots in scratch directories never contend.
+
+- Start runs `src/index.ts` from the dashboard's own checkout as a detached process that outlives the dashboard, logging to `STATE_DIR/bot.log`. The panel reports a start that fails with the tail of that log.
+- Stop writes a request the bot picks up at its next heartbeat; it finishes in-flight launches (90 s at most), flushes its state and exits. Signals are not used because on Windows they end the process without running anything. Kill is offered only when a stop has overrun or the heartbeat has gone stale.
+- Restart (or "Restart from here", when the running bot came from another checkout) stops the current bot and starts one from this checkout.
+- Settings edits `settings.json` with a revision check, so two dashboards cannot overwrite each other; the panel shows when the bot has applied the revision. Switching to live asks for confirmation and is refused outright when this dashboard's `.env` has `LIVE=false`.
+- Rules edits `rules.yaml` rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority.
+- Log tails `bot.log`; How a coin is made explains the pipeline with the numbers in force.
+- Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings block totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
+
+`npm run status` prints the same mode, image policy and build on the command line.
+
 ### Worktrees
 
 Started from a linked git worktree (`git worktree add`, or a Claude Code worktree session), both ports shift by an offset derived from the worktree's directory name, so a dashboard there never collides with the one running from the main checkout and always comes back on the same port.
@@ -189,9 +216,10 @@ src/feed       j7tracker socket client and payload normalizer
 src/rules      rule matcher
 src/brain      Claude naming and animal check, gpt-image-1 images, gmgn logo reuse
 src/long       long.xyz API, Privy session, factory reads, launch orchestrator, chain
-src/guard      dry-run gate, cooldowns, optional global caps
+src/guard      cooldowns, optional global caps
 src/store      persisted state (seen tweets, launches, cooldowns)
-src/dashboard  local dashboard API: portfolio aggregation, P&L math, fee claims, its own store
+src/runtime    what a running bot publishes and obeys: instance registry, heartbeat, control file, wallet lock, file watcher
+src/dashboard  local dashboard API: portfolio aggregation, P&L math, fee claims, swaps, bot control, rules editing, its own store
 web            React dashboard (Vite); built into web/dist and served by the dashboard API
 scripts        check, dry-launch, pregenerate-images, find-image, extract-pairs
 ```

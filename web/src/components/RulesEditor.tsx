@@ -1,0 +1,600 @@
+import { useState } from "react";
+import { formatCost, imageModeCost, visionCost } from "../../../src/config/pricing.js";
+import type { RawRule, RawRulesDefaults, RulesView, SettingsSeeds } from "../../../src/dashboard/types.js";
+import type { RulesState } from "../hooks/useRules.js";
+import { timeAgo } from "../lib/format.js";
+import { CreditsChip } from "./CreditsChip.js";
+import { AlertIcon } from "./Icons.js";
+import { describeImageCost } from "./SettingsPanel.js";
+
+type ImageMode = NonNullable<RawRule["image"]>;
+
+/** A change to one rule; an undefined value removes that key from the yaml. */
+type RulePatch = { [K in keyof RawRule]?: RawRule[K] | undefined };
+
+interface DraftRule extends RawRule {
+  /** Position in the loaded file, null for a rule added in this session. */
+  index: number | null;
+  /** Stable identity for React while rows move around. */
+  key: string;
+}
+
+interface Draft {
+  defaults: RawRulesDefaults | null;
+  rules: DraftRule[];
+}
+
+const IMAGE_MODES: { value: ImageMode | ""; label: string }[] = [
+  { value: "", label: "cached (default)" },
+  { value: "cached", label: "cached" },
+  { value: "generate", label: "generate" },
+  { value: "tweet", label: "tweet" },
+  { value: "reuse", label: "reuse (gmgn.ai)" },
+];
+
+function draftOf(view: RulesView): Draft {
+  return {
+    defaults: view.defaults ? { ...view.defaults } : null,
+    rules: view.rules.map((r, index) => ({ ...r, index, key: `file-${index}` })),
+  };
+}
+
+/** Removes the keys whose value is undefined, so a cleared field is dropped from the yaml rather than written blank. */
+function compact<T extends object>(value: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) if (v !== undefined) out[k] = v;
+  return out as T;
+}
+
+function numberOr(value: string): number | undefined {
+  if (value.trim() === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function describeGates(r: RawRule): string[] {
+  const out: string[] = [];
+  if (r.includeReplies) out.push("replies");
+  if (r.includeQuotes) out.push("quotes");
+  if (r.includeRetweets) out.push("retweets");
+  if (r.requireMeme) out.push("meme only");
+  else if (r.requireImage) out.push("image only");
+  if (r.minWords) out.push(`${r.minWords}+ words`);
+  return out;
+}
+
+interface Props {
+  rules: RulesState;
+  /** The settings in force: the global image override, the miss policy and the models that set the prices. */
+  settings: SettingsSeeds | null;
+}
+
+/** The credit cost of a rule's own image mode, given the settings' models and miss policy. */
+function ruleImageCost(rule: RawRule, settings: SettingsSeeds | null): string | null {
+  if (!settings) return null;
+  return describeImageCost(imageModeCost(rule.image ?? "cached", settings.reuseMissPolicy, settings.imageModel));
+}
+
+export function RulesEditor({ rules, settings }: Props) {
+  const view = rules.view;
+  if (!view) return <p className="muted">{rules.error ?? "Loading rules…"}</p>;
+  // Keyed on the etag: a save or a reload after a conflict starts the editor over from the file.
+  return <RulesForm key={view.etag} view={view} rules={rules} settings={settings} />;
+}
+
+function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
+  const imageSource = settings?.imageSource ?? null;
+  const vision = settings ? visionCost(settings.claudeModel) : null;
+  const [draft, setDraft] = useState<Draft>(() => draftOf(view));
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [mode, setMode] = useState<"table" | "raw">("table");
+  const [raw, setRaw] = useState(view.raw);
+  const [added, setAdded] = useState(0);
+  const dirty = mode === "raw" ? raw !== view.raw : JSON.stringify(draft) !== JSON.stringify(draftOf(view));
+
+  const setRule = (key: string, patch: RulePatch) =>
+    setDraft((d) => ({
+      ...d,
+      rules: d.rules.map((r) => (r.key === key ? compact({ ...r, ...patch } as DraftRule) : r)),
+    }));
+  const move = (key: string, delta: number) =>
+    setDraft((d) => {
+      const i = d.rules.findIndex((r) => r.key === key);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= d.rules.length) return d;
+      const next = d.rules.slice();
+      const [row] = next.splice(i, 1);
+      next.splice(j, 0, row as DraftRule);
+      return { ...d, rules: next };
+    });
+  const remove = (key: string) => setDraft((d) => ({ ...d, rules: d.rules.filter((r) => r.key !== key) }));
+  const add = () => {
+    const key = `new-${added}`;
+    setAdded((n) => n + 1);
+    setDraft((d) => ({
+      ...d,
+      rules: [...d.rules, { key, index: null, type: "account", handle: "", pair: view.pairs[0]?.symbol ?? "" }],
+    }));
+    setExpanded((s) => new Set(s).add(key));
+  };
+  const toggle = (key: string) =>
+    setExpanded((s) => {
+      const next = new Set(s);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const setDefault = <K extends keyof RawRulesDefaults>(key: K, value: RawRulesDefaults[K] | undefined) =>
+    setDraft((d) => ({ ...d, defaults: compact({ ...(d.defaults ?? {}), [key]: value }) }));
+
+  const submit = () => {
+    if (mode === "raw") void rules.saveRaw(raw);
+    else {
+      void rules.save({
+        defaults: draft.defaults,
+        rules: draft.rules.map(({ key: _key, ...r }) => compact(r)),
+      });
+    }
+  };
+
+  const overridden = imageSource !== null && imageSource !== "rules";
+
+  return (
+    <div className="rules">
+      <div className="rules__status">
+        {view.resolved.ok ? (
+          <span className="fact__ok">File loads: {view.resolved.ids.length} rules</span>
+        ) : (
+          <span className="fact__bad">
+            <AlertIcon /> The file does not load, so the bot keeps its previous rules: {view.resolved.error}
+          </span>
+        )}
+        <span className="muted">
+          saved {timeAgo(new Date(view.mtimeMs).toISOString())} ·{" "}
+          <span className="mono" title={view.file}>
+            {view.file}
+          </span>
+        </span>
+        <div className="rules__mode">
+          <button
+            className={`btn btn--sm ${mode === "table" ? "btn--success" : "btn--ghost"}`}
+            type="button"
+            onClick={() => setMode("table")}
+          >
+            Table
+          </button>
+          <button
+            className={`btn btn--sm ${mode === "raw" ? "btn--success" : "btn--ghost"}`}
+            type="button"
+            onClick={() => setMode("raw")}
+          >
+            Raw YAML
+          </button>
+        </div>
+      </div>
+
+      {overridden && (
+        <div className="banner banner--warn">
+          <AlertIcon />
+          <span>
+            The global image source is set to "{imageSource}", so each rule's own image mode below is ignored until it
+            is set back to "per rule" in Settings.
+          </span>
+        </div>
+      )}
+
+      {mode === "raw" ? (
+        <textarea
+          className="textarea mono"
+          value={raw}
+          onChange={(e) => setRaw(e.target.value)}
+          spellCheck={false}
+          rows={24}
+          aria-label="rules.yaml"
+        />
+      ) : (
+        <>
+          <details className="rules__defaults">
+            <summary>Defaults</summary>
+            <div className="settings__grid">
+              <label className="field">
+                <span className="field__label">Author cooldown (min)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={draft.defaults?.cooldownMinutes ?? ""}
+                  onChange={(e) => setDefault("cooldownMinutes", numberOr(e.target.value))}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Rule cooldown (min)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={draft.defaults?.ruleCooldownMinutes ?? ""}
+                  onChange={(e) => setDefault("ruleCooldownMinutes", numberOr(e.target.value))}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Max per hour</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={draft.defaults?.maxPerHour ?? ""}
+                  onChange={(e) => setDefault("maxPerHour", numberOr(e.target.value))}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Max per day</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={draft.defaults?.maxPerDay ?? ""}
+                  onChange={(e) => setDefault("maxPerDay", numberOr(e.target.value))}
+                />
+              </label>
+              <label className="field field--wide">
+                <span className="field__label">Description template</span>
+                <input
+                  className="input"
+                  value={draft.defaults?.description ?? ""}
+                  placeholder="Launched the moment @{handle} tweeted. {tweetUrl}"
+                  onChange={(e) => setDefault("description", e.target.value || undefined)}
+                />
+              </label>
+              <div className="field field--wide field--row">
+                {(["includeReplies", "includeQuotes", "includeRetweets"] as const).map((k) => (
+                  <label key={k} className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.defaults?.[k] ?? false}
+                      onChange={(e) => setDefault(k, e.target.checked || undefined)}
+                    />
+                    {k.replace("include", "").toLowerCase()} by default
+                  </label>
+                ))}
+              </div>
+            </div>
+          </details>
+
+          <ol className="rules__list">
+            {draft.rules.map((r, i) => (
+              <li key={r.key} className={`rule ${expanded.has(r.key) ? "rule--open" : ""}`}>
+                <div className="rule__row">
+                  <span className="rule__pos mono">{i + 1}</span>
+                  <span className="rule__who">
+                    {r.type === "account" ? (
+                      <span className="mono">@{r.handle || "?"}</span>
+                    ) : (
+                      <>
+                        <span className="mono">/{r.pattern || "?"}/</span>
+                        <span className="muted">
+                          {" "}
+                          {r.handles?.length ? `on @${r.handles.join(", @")}` : "on every account"}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <span className="badge badge--pair">{r.pair || "?"}</span>
+                  <span className="rule__keyword muted" title={r.keyword}>
+                    {r.keyword ?? ""}
+                  </span>
+                  <span
+                    className={`chip ${overridden ? "chip--off" : ""}`}
+                    title={
+                      overridden
+                        ? `overridden by "${imageSource}"`
+                        : `image mode: ${ruleImageCost(r, settings) ?? "cost unknown"}`
+                    }
+                  >
+                    {r.image ?? "cached"}
+                    {!overridden &&
+                    (r.image === "generate" || (r.image === "reuse" && settings?.reuseMissPolicy === "fallback"))
+                      ? ` · ${ruleImageCost(r, settings)}`
+                      : ""}
+                  </span>
+                  {describeGates(r).map((g) => (
+                    <span
+                      key={g}
+                      className={g === "meme only" ? "chip chip--credits" : "chip"}
+                      title={
+                        g === "meme only"
+                          ? `one Claude vision call per matching tweet (≈ ${formatCost(vision)}), spent even when the launch is then skipped`
+                          : undefined
+                      }
+                    >
+                      {g === "meme only" && vision !== null ? `meme only · ≈ ${formatCost(vision)}/tweet` : g}
+                    </span>
+                  ))}
+                  <span className="rule__cooldowns muted" title="author cooldown / rule cooldown">
+                    {r.cooldownMinutes ?? "·"}m / {r.ruleCooldownMinutes ?? "·"}m
+                  </span>
+                  <span className="rule__actions">
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      onClick={() => move(r.key, -1)}
+                      disabled={i === 0}
+                      title="Move up (higher priority)"
+                      aria-label="Move up"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      onClick={() => move(r.key, 1)}
+                      disabled={i === draft.rules.length - 1}
+                      title="Move down"
+                      aria-label="Move down"
+                    >
+                      ↓
+                    </button>
+                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => toggle(r.key)}>
+                      {expanded.has(r.key) ? "Close" : "Edit"}
+                    </button>
+                    <button
+                      className="icon-btn icon-btn--danger"
+                      type="button"
+                      onClick={() => remove(r.key)}
+                      title="Delete rule"
+                      aria-label="Delete rule"
+                    >
+                      ×
+                    </button>
+                  </span>
+                </div>
+                {expanded.has(r.key) && (
+                  <RuleFields
+                    rule={r}
+                    pairs={view.pairs}
+                    settings={settings}
+                    onChange={(patch) => setRule(r.key, patch)}
+                  />
+                )}
+              </li>
+            ))}
+          </ol>
+          <button className="btn btn--ghost" type="button" onClick={add}>
+            + Add rule
+          </button>
+        </>
+      )}
+
+      {rules.notice && (
+        <div className="banner banner--error" role="alert">
+          <AlertIcon />
+          <span>{rules.notice}</span>
+        </div>
+      )}
+
+      <div className="settings__foot">
+        <button className="btn btn--primary" type="button" onClick={submit} disabled={!dirty || rules.saving}>
+          {rules.saving ? <span className="spinner spinner--light" aria-hidden="true" /> : null}
+          {mode === "raw" ? "Save YAML" : "Save rules"}
+        </button>
+        <button
+          className="btn btn--ghost"
+          type="button"
+          disabled={!dirty || rules.saving}
+          onClick={() => {
+            setDraft(draftOf(view));
+            setRaw(view.raw);
+          }}
+        >
+          Reset
+        </button>
+        <span className="muted">
+          First match wins: the order here is the priority. Saves are validated before they touch the file.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function RuleFields({
+  rule,
+  pairs,
+  settings,
+  onChange,
+}: {
+  rule: DraftRule;
+  pairs: RulesView["pairs"];
+  settings: SettingsSeeds | null;
+  onChange: (patch: RulePatch) => void;
+}) {
+  const modeCost = (mode: ImageMode): string =>
+    settings ? ` · ${describeImageCost(imageModeCost(mode, settings.reuseMissPolicy, settings.imageModel))}` : "";
+  const vision = settings ? visionCost(settings.claudeModel) : null;
+  const check = (key: keyof RawRule) => ({
+    type: "checkbox" as const,
+    checked: Boolean(rule[key]),
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange({ [key]: e.target.checked || undefined }),
+  });
+  return (
+    <div className="rule__fields settings__grid">
+      <label className="field">
+        <span className="field__label">Type</span>
+        <select
+          className="select"
+          value={rule.type}
+          onChange={(e) => {
+            const type = e.target.value as RawRule["type"];
+            onChange(
+              type === "account"
+                ? { type, pattern: undefined, handles: undefined, handle: rule.handle ?? "" }
+                : { type, handle: undefined, pattern: rule.pattern ?? "" },
+            );
+          }}
+        >
+          <option value="account">account: every post by one handle</option>
+          <option value="keyword">keyword: posts matching a pattern</option>
+        </select>
+      </label>
+      {rule.type === "account" ? (
+        <label className="field">
+          <span className="field__label">Handle</span>
+          <input
+            className="input mono"
+            value={rule.handle ?? ""}
+            onChange={(e) => onChange({ handle: e.target.value })}
+            placeholder="elonmusk"
+          />
+        </label>
+      ) : (
+        <>
+          <label className="field">
+            <span className="field__label">Pattern (regex, case-insensitive)</span>
+            <input
+              className="input mono"
+              value={rule.pattern ?? ""}
+              onChange={(e) => onChange({ pattern: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span className="field__label">Only these handles (comma separated)</span>
+            <input
+              className="input mono"
+              value={rule.handles?.join(", ") ?? ""}
+              onChange={(e) => {
+                const list = e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                onChange({ handles: list.length ? list : undefined });
+              }}
+            />
+          </label>
+        </>
+      )}
+      <label className="field">
+        <span className="field__label">Pair (numeraire)</span>
+        <select className="select" value={rule.pair} onChange={(e) => onChange({ pair: e.target.value })}>
+          {!pairs.some((p) => p.symbol === rule.pair) && <option value={rule.pair}>{rule.pair || "choose…"}</option>}
+          {pairs.map((p) => (
+            <option key={p.symbol} value={p.symbol} disabled={!p.available}>
+              {p.symbol} · {p.name}
+              {p.available ? "" : " (unavailable)"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span className="field__label">Keyword (theme for the cached picture, naming hint)</span>
+        <input
+          className="input"
+          value={rule.keyword ?? ""}
+          onChange={(e) => onChange({ keyword: e.target.value || undefined })}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">
+          Image mode <CreditsChip provider="OpenAI" />
+        </span>
+        <select
+          className="select"
+          value={rule.image ?? ""}
+          onChange={(e) => onChange({ image: (e.target.value || undefined) as ImageMode | undefined })}
+        >
+          {IMAGE_MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+              {modeCost(m.value || "cached")}
+            </option>
+          ))}
+        </select>
+        <span className="field__hint">
+          {settings && settings.imageSource !== "rules"
+            ? `Ignored while the global image source is "${settings.imageSource}".`
+            : "A cached-mode tweet with a picture also costs one Claude check to spot an animal."}
+        </span>
+      </label>
+      <label className="field">
+        <span className="field__label">Minimum words</span>
+        <input
+          className="input"
+          type="number"
+          min={0}
+          step={1}
+          value={rule.minWords ?? ""}
+          onChange={(e) => onChange({ minWords: numberOr(e.target.value) })}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">Author cooldown (min)</span>
+        <input
+          className="input"
+          type="number"
+          min={0}
+          step={1}
+          value={rule.cooldownMinutes ?? ""}
+          placeholder="default"
+          onChange={(e) => onChange({ cooldownMinutes: numberOr(e.target.value) })}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">Rule cooldown (min)</span>
+        <input
+          className="input"
+          type="number"
+          min={0}
+          step={1}
+          value={rule.ruleCooldownMinutes ?? ""}
+          placeholder="default"
+          onChange={(e) => onChange({ ruleCooldownMinutes: numberOr(e.target.value) })}
+        />
+      </label>
+      <div className="field field--wide field--row">
+        <label className="check">
+          <input {...check("includeReplies")} /> replies
+        </label>
+        <label className="check">
+          <input {...check("includeQuotes")} /> quotes
+        </label>
+        <label className="check">
+          <input {...check("includeRetweets")} /> retweets
+        </label>
+        <label className="check">
+          <input {...check("requireImage")} /> needs an image
+        </label>
+        <label className="check">
+          <input {...check("requireMeme")} /> needs a meme
+          <CreditsChip provider="Anthropic" detail={`≈ ${formatCost(vision)} per matching tweet, launched or not`} />
+        </label>
+      </div>
+      <label className="field field--wide">
+        <span className="field__label">Description template</span>
+        <input
+          className="input"
+          value={rule.description ?? ""}
+          placeholder="default"
+          onChange={(e) => onChange({ description: e.target.value || undefined })}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">Fallback image file</span>
+        <input
+          className="input mono"
+          value={rule.fallbackImage ?? ""}
+          onChange={(e) => onChange({ fallbackImage: e.target.value || undefined })}
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">Rule id (optional)</span>
+        <input
+          className="input mono"
+          value={rule.id ?? ""}
+          onChange={(e) => onChange({ id: e.target.value || undefined })}
+        />
+      </label>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import OpenAI, { toFile } from "openai";
+import { live, type Live } from "../config/settings.js";
 import type { Logger } from "../logger.js";
 
 export type ImageSource = "tweet" | "generated" | "remixed" | "cached" | "fallback" | "reused";
@@ -63,7 +64,8 @@ export class ImageService {
     private readonly cacheDir: string,
     private readonly log: Logger,
     apiKey?: string,
-    private readonly model: string = "gpt-image-1",
+    /** A plain model id, or a thunk that reads the current setting. */
+    private readonly model: Live<string> = "gpt-image-1",
     private readonly fetchImpl: typeof fetch = fetch,
   ) {
     this.openai = apiKey ? new OpenAI({ apiKey, maxRetries: 0 }) : undefined;
@@ -132,7 +134,14 @@ export class ImageService {
     const started = Date.now();
     const image = await toFile(Buffer.from(reference.bytes), reference.filename, { type: reference.mime });
     const res = await this.openai.images.edit(
-      { model: this.model, image, prompt: remixPrompt(scene, pairName), size: "1024x1024", n: 1, quality: "medium" },
+      {
+        model: live(this.model),
+        image,
+        prompt: remixPrompt(scene, pairName),
+        size: "1024x1024",
+        n: 1,
+        quality: "medium",
+      },
       { timeout: timeoutMs },
     );
     const b64 = res.data?.[0]?.b64_json;
@@ -161,7 +170,7 @@ export class ImageService {
     if (!this.openai) throw new Error("OPENAI_API_KEY not set; cannot generate images");
     const started = Date.now();
     const res = await this.openai.images.generate(
-      { model: this.model, prompt, size: "1024x1024", n: 1, quality: "medium" },
+      { model: live(this.model), prompt, size: "1024x1024", n: 1, quality: "medium" },
       { timeout: timeoutMs },
     );
     const b64 = res.data?.[0]?.b64_json;

@@ -1,6 +1,16 @@
+import { resolve } from "node:path";
 import { formatEther, parseEther } from "viem";
 import { loadEnv, type Env } from "./config/env.js";
 import { loadRules, type RulesConfig } from "./config/rules.js";
+import {
+  effectiveImageMode,
+  readSettings,
+  resolveSettings,
+  seedsFromEnv,
+  type SettingsRead,
+} from "./config/settings.js";
+import { resolveVersion } from "./config/version.js";
+import type { BotMode, CheckResult, Settings, SettingsSeeds, VersionInfo } from "./dashboard/types.js";
 import { logger } from "./logger.js";
 import { createClients } from "./long/chain.js";
 import { LongApi } from "./long/api.js";
@@ -15,9 +25,29 @@ import { StateStore } from "./store/state.js";
 import { Guard } from "./guard/limits.js";
 import { KNOWN_ASSET_ADDRESS, LAUNCH_FACTORY_ADDRESS, LONG_API_URL } from "./long/constants.js";
 
+export type { CheckResult };
+
+/** The runtime settings in force, replaced as a whole when settings.json changes. */
+export interface SettingsState {
+  current: Settings;
+  /** Why the file on disk could not be applied, if the current settings predate it. */
+  error: string | null;
+}
+
 export interface App {
   env: Env;
+  /** Replaceable: the bot swaps in a freshly loaded rules.yaml while running. */
   rules: RulesConfig;
+  settings: SettingsState;
+  seeds: SettingsSeeds;
+  version: VersionInfo;
+  /**
+   * Whether sending transactions has been granted for this process: LIVE=true in the environment plus, in the
+   * bot, the wallet lock and passing checks. Scripts inherit LIVE; the bot starts false and earns it.
+   */
+  liveGranted: boolean;
+  /** The mode launches run with right now: the requested mode, with "live" demoted to "dry-run" until granted. */
+  effectiveMode(): BotMode;
   clients: ReturnType<typeof createClients>;
   api: LongApi;
   privy: PrivySession;
@@ -31,31 +61,84 @@ export interface App {
   log: typeof logger;
 }
 
-export async function buildApp(): Promise<App> {
+export interface BuildOptions {
+  /** Initial grant; defaults to LIVE from the environment (what scripts expect). */
+  liveGranted?: boolean;
+}
+
+export async function buildApp(opts: BuildOptions = {}): Promise<App> {
   const env = loadEnv();
   const log = logger;
-  const rules = await loadRules(env.RULES_FILE);
+  const seeds = seedsFromEnv(env);
+  let read: SettingsRead;
+  let settingsError: string | null = null;
+  try {
+    read = await readSettings(env.STATE_DIR, seeds);
+  } catch (err) {
+    settingsError = (err as Error).message;
+    log.warn(
+      { err: settingsError, file: resolve(env.STATE_DIR, "settings.json") },
+      "settings.json unreadable; using env",
+    );
+    read = { settings: resolveSettings({}, seeds), exists: false, mtimeMs: null };
+  }
+  const settings: SettingsState = { current: read.settings, error: settingsError };
+  let rules = await loadRules(env.RULES_FILE);
   const clients = createClients(env.HOT_WALLET_PRIVATE_KEY, env.ROBINHOOD_RPC_URL);
   const api = new LongApi();
   const privy = new PrivySession(clients.account, env.CACHE_DIR, log);
   await privy.loadCache();
   const factory = new LaunchFactory(clients.publicClient);
-  const brain = new Brain(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL);
-  const images = new ImageService(env.CACHE_DIR, log, env.OPENAI_API_KEY, env.IMAGE_MODEL);
-  const reuse = new GmgnLogoFinder(env.CACHE_DIR, log, env.REUSE_MIN_ATH_MCAP, env.REUSE_IMAGE_TIMEOUT_MS);
+  const brain = new Brain(env.ANTHROPIC_API_KEY, () => settings.current.claudeModel);
+  const images = new ImageService(env.CACHE_DIR, log, env.OPENAI_API_KEY, () => settings.current.imageModel);
+  const reuse = new GmgnLogoFinder(
+    env.CACHE_DIR,
+    log,
+    () => settings.current.reuseMinAthMcap,
+    () => settings.current.reuseImageTimeoutMs,
+  );
   const store = new StateStore(env.STATE_DIR);
   await store.load();
   const guard = new Guard(
-    {
-      live: env.LIVE,
+    () => ({
       cooldownMinutes: rules.defaults.cooldownMinutes,
       ruleCooldownMinutes: rules.defaults.ruleCooldownMinutes,
       maxPerHour: rules.defaults.maxPerHour,
       maxPerDay: rules.defaults.maxPerDay,
-    },
+    }),
     store,
   );
-  const launcher = new Launcher({
+
+  const app: App = {
+    env,
+    get rules() {
+      return rules;
+    },
+    set rules(next: RulesConfig) {
+      rules = next;
+    },
+    settings,
+    seeds,
+    version: resolveVersion(),
+    liveGranted: opts.liveGranted ?? env.LIVE,
+    effectiveMode() {
+      const mode = settings.current.mode;
+      if (mode !== "live") return mode;
+      return env.LIVE && this.liveGranted ? "live" : "dry-run";
+    },
+    clients,
+    api,
+    privy,
+    factory,
+    brain,
+    images,
+    reuse,
+    store,
+    guard,
+    launcher: undefined as unknown as Launcher,
+    log,
+  };
+  app.launcher = new Launcher({
     clients,
     api,
     privy,
@@ -65,23 +148,28 @@ export async function buildApp(): Promise<App> {
     reuse,
     parents: new SyndicationParentFetcher(log),
     log,
-    live: env.LIVE,
-    liveImageTimeoutMs: env.LIVE_IMAGE_TIMEOUT_MS,
-    generateImageTimeoutMs: env.IMAGE_GENERATE_TIMEOUT_MS,
+    settings: () => ({
+      live: app.effectiveMode() === "live",
+      imageSource: settings.current.imageSource,
+      reuseMissPolicy: settings.current.reuseMissPolicy,
+      liveImageTimeoutMs: settings.current.liveImageTimeoutMs,
+      generateImageTimeoutMs: settings.current.generateImageTimeoutMs,
+    }),
   });
-  return { env, rules, clients, api, privy, factory, brain, images, reuse, store, guard, launcher, log };
+  return app;
 }
 
-export interface CheckResult {
-  name: string;
-  ok: boolean;
-  detail: string;
+export interface CheckOptions {
+  requirePrivy: boolean;
+  /** Judge the wallet balance as a live bot would; defaults to LIVE from the environment. */
+  live?: boolean;
 }
 
 /** Startup checklist. Returns results; caller decides whether to abort. */
-export async function runChecks(app: App, opts: { requirePrivy: boolean }): Promise<CheckResult[]> {
+export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResult[]> {
   const out: CheckResult[] = [];
   const push = (name: string, ok: boolean, detail: string) => out.push({ name, ok, detail });
+  const live = opts.live ?? app.env.LIVE;
 
   push(
     "rules",
@@ -102,7 +190,7 @@ export async function runChecks(app: App, opts: { requirePrivy: boolean }): Prom
   try {
     const wei = await app.clients.publicClient.getBalance({ address: app.clients.account.address });
     const min = parseEther(String(app.env.MIN_ETH_BALANCE));
-    const ok = !app.env.LIVE || wei >= min;
+    const ok = !live || wei >= min;
     push(
       "wallet",
       ok,
@@ -135,12 +223,18 @@ export async function runChecks(app: App, opts: { requirePrivy: boolean }): Prom
     }
   }
 
+  // Image readiness is judged on the modes actually in force, i.e. after the global override.
+  const { imageSource, reuseMissPolicy } = app.settings.current;
+  const modeOf = (r: (typeof app.rules.rules)[number]) => effectiveImageMode(r, imageSource);
+  const skipOnMiss = imageSource === "reuse" && reuseMissPolicy === "skip";
   const missingImages: string[] = [];
-  for (const r of app.rules.rules) {
-    if (r.keyword && !(await app.images.cached(r.keyword)) && !r.fallbackImage) missingImages.push(r.id);
+  if (!skipOnMiss) {
+    for (const r of app.rules.rules) {
+      if (r.keyword && !(await app.images.cached(r.keyword)) && !r.fallbackImage) missingImages.push(r.id);
+    }
   }
-  const generating = app.rules.rules.filter((r) => r.image === "generate").map((r) => r.id);
-  const reusing = app.rules.rules.filter((r) => r.image === "reuse").map((r) => r.id);
+  const generating = app.rules.rules.filter((r) => modeOf(r) === "generate").map((r) => r.id);
+  const reusing = app.rules.rules.filter((r) => modeOf(r) === "reuse").map((r) => r.id);
   const problems: string[] = [];
   if (missingImages.length > 0) {
     problems.push(
@@ -150,12 +244,14 @@ export async function runChecks(app: App, opts: { requirePrivy: boolean }): Prom
   if (generating.length > 0 && !app.images.canGenerate) {
     problems.push(`OPENAI_API_KEY missing but these rules generate a fresh image per tweet: ${generating.join(", ")}`);
   }
+  const summary =
+    imageSource === "rules"
+      ? `all rule images cached${generating.length > 0 ? `; fresh image per tweet for: ${generating.join(", ")}` : ""}${reusing.length > 0 ? `; logo reused from gmgn for: ${reusing.join(", ")}` : ""}`
+      : `global image source "${imageSource}" overrides every rule${skipOnMiss ? "; launches without a gmgn logo are skipped" : ""}`;
   push(
     "images",
     (missingImages.length === 0 || app.images.canGenerate) && (generating.length === 0 || app.images.canGenerate),
-    problems.length > 0
-      ? problems.join("; ")
-      : `all rule images cached${generating.length > 0 ? `; fresh image per tweet for: ${generating.join(", ")}` : ""}${reusing.length > 0 ? `; logo reused from gmgn for: ${reusing.join(", ")}` : ""}`,
+    problems.length > 0 ? problems.join("; ") : summary,
   );
 
   if (reusing.length > 0) {

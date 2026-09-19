@@ -1,10 +1,24 @@
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { buildApp, runChecks } from "./app.js";
+import { join, resolve } from "node:path";
+import { buildApp, runChecks, type App } from "./app.js";
+import { loadRules } from "./config/rules.js";
+import { describeEstimate, estimateLaunch, rulesCostFromConfig } from "./config/pricing.js";
+import { readSettings, settingsFile } from "./config/settings.js";
+import { formatVersion } from "./config/version.js";
+import type { Settings } from "./dashboard/types.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
 import { LaunchSkipped } from "./long/launch.js";
+import { stampFile, watchFile } from "./runtime/file-watch.js";
+import { startHeartbeat } from "./runtime/heartbeat.js";
+import { registryDir } from "./runtime/registry.js";
+import { BotStatus } from "./runtime/status.js";
+import { acquireWalletLock, WalletLockHeld, type WalletLock } from "./runtime/wallet-lock.js";
 import type { TweetEvent } from "./feed/types.js";
+
+/** How long a dashboard-requested stop waits for in-flight launches when the request does not say. */
+const DEFAULT_DRAIN_MS = 90_000;
 
 function isAlive(pid: number): boolean {
   try {
@@ -38,37 +52,181 @@ function acquireLock(stateDir: string): () => void {
   };
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function main(): Promise<void> {
-  const app = await buildApp();
+  const app: App = await buildApp({ liveGranted: false });
   const { log, env } = app;
   const releaseLock = acquireLock(env.STATE_DIR);
   process.on("exit", releaseLock);
+  const wallet = app.clients.account.address;
+  const settingsPath = settingsFile(env.STATE_DIR);
+  const rulesPath = resolve(env.RULES_FILE);
+
+  // Announce ourselves before the checks, so a dashboard sees "starting" rather than nothing for a few seconds.
+  const instanceId = randomUUID();
+  const status = new BotStatus({
+    instanceId,
+    launchId: env.ELIMEME_LAUNCH_ID ?? null,
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    cwd: process.cwd(),
+    stateDir: resolve(env.STATE_DIR),
+    rulesFile: rulesPath,
+    cacheDir: resolve(env.CACHE_DIR),
+    logFile: env.ELIMEME_LOG_FILE ? resolve(env.ELIMEME_LOG_FILE) : null,
+    wallet,
+    envLive: env.LIVE,
+    build: app.version,
+  });
+  status.applySettings(app.settings.current, app.effectiveMode(), { error: app.settings.error });
+  status.rulesLoaded((await stampFile(rulesPath))?.mtimeMs ?? null, app.rules.rules.length);
+  const heartbeat = startHeartbeat({
+    dir: registryDir(env.ELIMEME_HOME),
+    status,
+    onStop: (control) => void stop(`dashboard (${control.by})`, control.drainTimeoutMs),
+    log,
+  });
+  await heartbeat.tick();
   log.info(
-    { live: env.LIVE, wallet: app.clients.account.address },
-    env.LIVE ? "LIVE MODE: transactions will be sent" : "dry-run mode",
+    {
+      version: formatVersion(app.version),
+      wallet,
+      envLive: env.LIVE,
+      mode: app.settings.current.mode,
+      pid: process.pid,
+      creditsPerLaunch: describeEstimate(estimateLaunch(app.settings.current, rulesCostFromConfig(app.rules))),
+    },
+    "bot starting",
   );
 
-  const checks = await runChecks(app, { requirePrivy: true });
-  for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
-  const failed = checks.filter((c) => !c.ok);
-  if (failed.length > 0 && env.LIVE) {
-    log.fatal({ failed: failed.map((f) => f.name) }, "startup checks failed; refusing to start in LIVE mode");
+  const fatal = async (message: string, details: Record<string, unknown> = {}): Promise<never> => {
+    log.fatal(details, message);
+    await heartbeat.stop();
     process.exit(1);
+  };
+
+  // ---- live grant: the wallet lock plus passing checks, taken when the mode is live and released when it is not ----
+  let walletLock: WalletLock | null = null;
+
+  async function grantLive(): Promise<string | null> {
+    if (app.liveGranted) return null;
+    if (!env.LIVE) return "LIVE=false in the environment; this process can only dry-run";
+    try {
+      walletLock = await acquireWalletLock(env.ELIMEME_HOME, wallet, {
+        pid: process.pid,
+        instanceId,
+        cwd: process.cwd(),
+        stateDir: resolve(env.STATE_DIR),
+      });
+    } catch (err) {
+      return err instanceof WalletLockHeld ? err.message : `wallet lock failed: ${(err as Error).message}`;
+    }
+    const checks = await runChecks(app, { requirePrivy: true, live: true });
+    status.setChecks(checks);
+    for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
+    const failed = checks.filter((c) => !c.ok).map((c) => c.name);
+    if (failed.length > 0) {
+      await walletLock.release();
+      walletLock = null;
+      return `checks failed: ${failed.join(", ")}`;
+    }
+    app.liveGranted = true;
+    log.warn({ wallet }, "LIVE MODE: transactions will be sent");
+    return null;
   }
-  if (failed.length > 0)
-    log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing in dry-run");
+
+  async function revokeLive(): Promise<void> {
+    app.liveGranted = false;
+    if (walletLock) {
+      await walletLock.release();
+      walletLock = null;
+    }
+  }
+
+  // ---- startup checks; the fatal-on-failure rule for a live start is unchanged ----
+  let liveRefused: string | null = null;
+  if (app.settings.current.mode === "live") {
+    liveRefused = await grantLive();
+    if (liveRefused && env.LIVE) {
+      await fatal("refusing to start in LIVE mode", { reason: liveRefused });
+    }
+  }
+  if (!app.liveGranted) {
+    const checks = await runChecks(app, { requirePrivy: true, live: false });
+    status.setChecks(checks);
+    for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
+    const failed = checks.filter((c) => !c.ok);
+    if (failed.length > 0)
+      log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing without sending");
+    log.info({ mode: app.effectiveMode(), liveRefused }, liveRefused ? "live refused; running dry" : "dry-run mode");
+  }
+  status.applySettings(app.settings.current, app.effectiveMode(), { error: app.settings.error, liveRefused });
 
   if (!env.J7_JWT) {
-    log.fatal(
+    await fatal(
       "J7_JWT is not set; the live feed needs a j7tracker session token (see README). Use npm run dry-launch to test without it.",
     );
-    process.exit(1);
   }
 
+  // ---- hot reload: settings.json and rules.yaml are re-read when they change on disk ----
+  async function reloadSettings(): Promise<void> {
+    let next: Settings;
+    try {
+      next = (await readSettings(env.STATE_DIR, app.seeds)).settings;
+    } catch (err) {
+      const message = (err as Error).message;
+      status.settingsRejected(message);
+      log.error({ err: message, file: settingsPath }, "settings.json rejected; previous settings stay in force");
+      return;
+    }
+    app.settings.current = next;
+    app.settings.error = null;
+    let refused: string | null = null;
+    if (next.mode === "live") refused = await grantLive();
+    else await revokeLive();
+    status.applySettings(next, app.effectiveMode(), { liveRefused: refused });
+    log.info(
+      {
+        revision: next.revision,
+        mode: next.mode,
+        effectiveMode: app.effectiveMode(),
+        imageSource: next.imageSource,
+        reuseMissPolicy: next.reuseMissPolicy,
+        liveRefused: refused,
+      },
+      "settings applied",
+    );
+  }
+
+  async function reloadRules(mtimeMs: number | null): Promise<void> {
+    try {
+      const next = await loadRules(env.RULES_FILE);
+      app.rules = next;
+      status.rulesLoaded(mtimeMs, next.rules.length);
+      log.info({ count: next.rules.length, rules: next.rules.map((r) => r.id) }, "rules reloaded");
+    } catch (err) {
+      const message = (err as Error).message;
+      status.rulesRejected(mtimeMs, message);
+      log.error({ err: message, file: rulesPath }, "rules.yaml rejected; previous rules stay in force");
+    }
+  }
+
+  const onWatchError = (what: string) => (err: Error) => log.warn({ err: err.message }, `${what} watch failed`);
+  const settingsWatch = watchFile(settingsPath, () => reloadSettings(), {
+    baseline: await stampFile(settingsPath),
+    onError: onWatchError("settings"),
+  });
+  const rulesWatch = watchFile(rulesPath, (stamp) => reloadRules(stamp?.mtimeMs ?? null), {
+    baseline: await stampFile(rulesPath),
+    onError: onWatchError("rules"),
+  });
+
+  // ---- the feed ----
   const feed = new J7Feed(
     {
       url: env.J7_SOCKET_URL,
-      jwt: env.J7_JWT,
+      jwt: env.J7_JWT as string,
       path: process.env["J7_SOCKET_PATH"],
       tweetEvents: process.env["J7_TWEET_EVENTS"]
         ?.split(",")
@@ -79,7 +237,8 @@ async function main(): Promise<void> {
     log,
   );
 
-  let inFlight = 0;
+  feed.on("connected", () => status.feedConnected(true));
+  feed.on("disconnected", () => status.feedConnected(false));
   feed.on("backlog", (tweets: TweetEvent[]) => {
     for (const t of tweets) app.store.markSeen(t.id);
     log.info({ count: tweets.length }, "marked backlog tweets as seen");
@@ -91,12 +250,18 @@ async function main(): Promise<void> {
   async function handle(tweet: TweetEvent): Promise<void> {
     if (app.store.hasSeen(tweet.id)) return;
     app.store.markSeen(tweet.id);
+    status.tweetSeen();
     const match = matchTweet(tweet, app.rules.rules);
     if (!match) {
       log.debug({ id: tweet.id, handle: tweet.authorHandle }, "no rule matched");
       return;
     }
     const { rule } = match;
+    const mode = app.effectiveMode();
+    if (mode === "paused") {
+      log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, "paused: not launching");
+      return;
+    }
     const verdict = app.guard.check({
       handle: tweet.authorHandle,
       ruleId: rule.id,
@@ -107,7 +272,7 @@ async function main(): Promise<void> {
       log.warn({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${verdict.reason}`);
       return;
     }
-    inFlight += 1;
+    status.launchStarted();
     const startedAt = new Date();
     log.info(
       {
@@ -115,6 +280,7 @@ async function main(): Promise<void> {
         handle: tweet.authorHandle,
         rule: rule.id,
         pair: rule.pair.symbol,
+        mode,
         text: tweet.text.slice(0, 140),
       },
       "MATCH: launching",
@@ -148,7 +314,9 @@ async function main(): Promise<void> {
         return;
       }
       const finishedAt = new Date();
-      log.error({ err: (err as Error).message, id: tweet.id, rule: rule.id }, "launch failed");
+      const message = (err as Error).message;
+      status.failed(message);
+      log.error({ err: message, id: tweet.id, rule: rule.id }, "launch failed");
       app.store.recordLaunch({
         tweetId: tweet.id,
         tweetUrl: tweet.url,
@@ -157,19 +325,20 @@ async function main(): Promise<void> {
         pairSymbol: rule.pair.symbol,
         name: "",
         ticker: "",
-        dryRun: !env.LIVE,
+        dryRun: mode !== "live",
         txHash: null,
         tokenAddress: null,
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         elapsedMs: finishedAt.getTime() - startedAt.getTime(),
-        error: (err as Error).message,
+        error: message,
       });
     } finally {
-      inFlight -= 1;
+      status.launchFinished();
     }
   }
 
+  status.setPhase("running");
   feed.connect();
 
   // Keep the Privy token warm so a tweet never waits on a refresh.
@@ -177,15 +346,27 @@ async function main(): Promise<void> {
     app.privy.getAccessToken().catch((err: Error) => log.warn({ err: err.message }, "privy keep-warm failed"));
   }, 10 * 60_000);
 
-  const shutdown = async (signal: string) => {
-    log.info({ signal, inFlight }, "shutting down");
+  // ---- shutdown: finish what is in flight (bounded), flush, withdraw from the registry ----
+  let stopping = false;
+  async function stop(reason: string, drainTimeoutMs = DEFAULT_DRAIN_MS): Promise<void> {
+    if (stopping) return;
+    stopping = true;
+    status.setPhase("stopping");
+    log.info({ reason, inFlight: status.inFlight, drainTimeoutMs }, "shutting down");
     clearInterval(privyTimer);
+    settingsWatch.stop();
+    rulesWatch.stop();
     feed.disconnect();
+    const deadline = Date.now() + drainTimeoutMs;
+    while (status.inFlight > 0 && Date.now() < deadline) await sleep(250);
+    if (status.inFlight > 0) log.warn({ inFlight: status.inFlight }, "in-flight launches did not finish in time");
     await app.store.flush();
+    await revokeLive();
+    await heartbeat.stop();
     process.exit(0);
-  };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  }
+  process.on("SIGINT", () => void stop("SIGINT"));
+  process.on("SIGTERM", () => void stop("SIGTERM"));
 }
 
 main().catch((err: Error) => {

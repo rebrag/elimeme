@@ -42,9 +42,10 @@ rules:
     includeReplies: true
     includeQuotes: true
     minWords: 2
-    image: generate
+    image: reuse
     cooldownMinutes: 1
     ruleCooldownMinutes: 1
+    includeRetweets: true
 
   # Nate (LONG): posts, replies, and quotes, paired with pre-IPO Anthropic, which is what he pitches. The ticker is the
   # tweet's key word and the picture is drawn fresh to match it.
@@ -76,7 +77,6 @@ rules:
   - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: claudeai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: darioamodei, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
-  - { type: account, handle: tim_cook, pair: AAPL, keyword: shiny apple }
   - { type: account, handle: apple, pair: AAPL, keyword: shiny apple }
   - { type: account, handle: amazon, pair: AMZN, keyword: smiling delivery box }
   - { type: account, handle: jeffbezos, pair: AMZN, keyword: smiling delivery box }
@@ -88,7 +88,6 @@ rules:
   - { type: account, handle: larryellison, pair: ORCL, keyword: red database server }
   - { type: account, handle: intel, pair: INTC, keyword: blue microchip }
   - { type: account, handle: michaeldell, pair: DELL, keyword: sleek laptop }
-  - { type: account, handle: netflix, pair: NFLX, keyword: popcorn and remote }
   - { type: account, handle: roblox, pair: RBLX, keyword: blocky game avatar }
   - { type: account, handle: figma, pair: FIG, keyword: design cursor and shapes }
   - { type: account, handle: palantirtech, pair: PLTR, keyword: glowing crystal ball of data }

@@ -64,12 +64,14 @@ const DefaultsSchema = z.object({
   maxPerDay: z.number().int().positive().optional(),
 });
 
-const RulesFileSchema = z.object({
+export const RulesFileSchema = z.object({
   defaults: DefaultsSchema.optional(),
   rules: z.array(z.discriminatedUnion("type", [AccountRule, KeywordRule])).min(1),
 });
 
 export type RulesDefaults = z.infer<typeof DefaultsSchema>;
+/** The file as written, before defaults and pair resolution. */
+export type RulesFileInput = z.input<typeof RulesFileSchema>;
 
 export interface ResolvedRule {
   id: string;

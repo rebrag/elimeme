@@ -1,10 +1,40 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
+import { BotError, type BotService } from "../src/dashboard/bots.js";
 import { ClaimError, type ClaimService } from "../src/dashboard/claims.js";
 import { createDashboardApp, REQUEST_HEADER_VALUE } from "../src/dashboard/server.js";
 import type { PortfolioService } from "../src/dashboard/service.js";
 import { SwapError, type SwapService } from "../src/dashboard/swaps.js";
-import type { ClaimRecord, Portfolio, SwapQuoteView, SwapRecord } from "../src/dashboard/types.js";
+import type {
+  BotOverview,
+  ClaimRecord,
+  Portfolio,
+  RulesView,
+  SettingsSeeds,
+  SettingsView,
+  SwapQuoteView,
+  SwapRecord,
+} from "../src/dashboard/types.js";
+import { loadPairs } from "../src/config/pairs.js";
+import { record } from "./helpers/instance.js";
+
+const pairs = await loadPairs();
+const seeds: SettingsSeeds = {
+  mode: "dry-run",
+  imageSource: "reuse",
+  reuseMissPolicy: "skip",
+  reuseMinAthMcap: 25_000,
+  reuseImageTimeoutMs: 5000,
+  liveImageTimeoutMs: 12_000,
+  generateImageTimeoutMs: 40_000,
+  claudeModel: "claude-sonnet-5",
+  imageModel: "gpt-image-1",
+};
+const RULES =
+  "rules:\n  # first\n  - { type: account, handle: tesla, pair: TSLA, keyword: truck }\n  - { type: account, handle: nvidia, pair: NVDA }\n";
 
 const WALLET = "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F" as Address;
 const TOKEN = "0xd3913e4AcEd9a4f73cEdfB479Cefd3DB9af31E18" as Address;
@@ -85,7 +115,40 @@ const portfolio: Portfolio = {
   tokens: [],
 };
 
-function build() {
+function build(opts: { envLive?: boolean; here?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "elimeme-server-"));
+  const rulesFile = join(dir, "rules.yaml");
+  writeFileSync(rulesFile, RULES, "utf8");
+  const instance = { ...record({ pid: 55, stateDir: dir }), stale: false, here: true };
+  const overview: BotOverview = {
+    dashboard: {
+      pid: 1,
+      startedAt: "now",
+      cwd: dir,
+      stateDir: dir,
+      rulesFile,
+      cacheDir: dir,
+      home: dir,
+      envLive: opts.envLive ?? false,
+      build: instance.build,
+    },
+    instances: opts.here ? [instance] : [],
+    here: opts.here ? instance : null,
+    warnings: [],
+    generatedAt: "now",
+  };
+  const bots = {
+    overview: vi.fn(() => Promise.resolve(overview)),
+    start: vi.fn(() => Promise.resolve(instance)),
+    stop: vi.fn((pid: number) => {
+      if (pid !== 55) throw new BotError("no such bot", 404, "unknown_instance");
+      return Promise.resolve({ pid, requestedAt: "now" });
+    }),
+    kill: vi.fn(() => Promise.resolve()),
+    restart: vi.fn(() => Promise.reject(new BotError("exited", 500, "start_failed", ["boom"]))),
+    forget: vi.fn(() => Promise.resolve()),
+    logTail: vi.fn(() => Promise.resolve({ file: "bot.log", lines: ["a", "b"] })),
+  };
   const portfolioService = {
     getPortfolio: vi.fn(() => Promise.resolve(portfolio)),
     getToken: vi.fn((address: string) =>
@@ -122,16 +185,20 @@ function build() {
     portfolio: portfolioService as unknown as PortfolioService,
     claims: claims as unknown as ClaimService,
     swaps: swaps as unknown as SwapService,
+    bots: bots as unknown as BotService,
+    settings: { stateDir: dir, seeds, envLive: opts.envLive ?? false, canGenerate: true },
+    rules: { file: rulesFile, pairs },
     refreshFees,
     wallet: WALLET,
     staticDir: "does-not-exist",
     allowedOrigins: ["http://127.0.0.1:4780"],
     log: log as never,
   });
-  return { app, claims, swaps, refreshFees, portfolioService };
+  return { app, claims, swaps, refreshFees, portfolioService, bots, dir, rulesFile };
 }
 
 const guarded = { "X-Requested-With": REQUEST_HEADER_VALUE };
+const json = { ...guarded, "Content-Type": "application/json" };
 
 describe("dashboard API", () => {
   it("reports health and serves the portfolio", async () => {
@@ -197,7 +264,6 @@ describe("dashboard API", () => {
 
   it("quotes and starts swaps from a JSON body, passing amount and slippage through", async () => {
     const { app, swaps } = build();
-    const json = { ...guarded, "Content-Type": "application/json" };
     const quoted = await app.request("/api/swaps/quote", {
       method: "POST",
       headers: json,
@@ -228,6 +294,164 @@ describe("dashboard API", () => {
     expect(((await (await app.request("/api/swaps")).json()) as SwapRecord[]).map((s) => s.id)).toEqual(["s1"]);
     expect((await app.request("/api/swaps/s1")).status).toBe(200);
     expect((await app.request("/api/swaps/zzz")).status).toBe(404);
+  });
+
+  it("controls the bot behind the page guard and maps its errors", async () => {
+    const { app, bots } = build({ here: true });
+    expect((await app.request("/api/bot/start", { method: "POST" })).status).toBe(403);
+    const started = await app.request("/api/bot/start", { method: "POST", headers: guarded });
+    expect(started.status).toBe(202);
+    expect(((await started.json()) as { instance: { pid: number } }).instance.pid).toBe(55);
+
+    const badStop = await app.request("/api/bot/stop", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ pid: "x" }),
+    });
+    expect(badStop.status).toBe(400);
+    expect(bots.stop).not.toHaveBeenCalled();
+    const stopped = await app.request("/api/bot/stop", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ pid: 55, drainTimeoutMs: 100 }),
+    });
+    expect(stopped.status).toBe(202);
+    expect(bots.stop).toHaveBeenCalledWith(55, 100);
+    const unknown = await app.request("/api/bot/stop", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ pid: 56 }),
+    });
+    expect(unknown.status).toBe(404);
+
+    const restarted = await app.request("/api/bot/restart", { method: "POST", headers: guarded });
+    expect(restarted.status).toBe(500);
+    expect((await restarted.json()) as unknown).toMatchObject({ code: "start_failed", logTail: ["boom"] });
+
+    expect((await app.request("/api/bot/instances/55", { method: "DELETE", headers: guarded })).status).toBe(204);
+    expect((await app.request("/api/bot/instances/zero", { method: "DELETE", headers: guarded })).status).toBe(400);
+    const overview = (await (await app.request("/api/bot")).json()) as BotOverview;
+    expect(overview.here?.pid).toBe(55);
+    const log = (await (await app.request("/api/bot/log?pid=55&lines=2")).json()) as { lines: string[] };
+    expect(log.lines).toEqual(["a", "b"]);
+    expect(bots.logTail).toHaveBeenCalledWith(55, 2);
+  });
+
+  it("reads and writes settings with revision checks and the live guard", async () => {
+    const { app } = build({ here: true });
+    const initial = (await (await app.request("/api/settings")).json()) as SettingsView;
+    expect(initial.settings).toMatchObject({ revision: 0, mode: "dry-run", imageSource: "reuse" });
+    expect(initial.exists).toBe(false);
+    expect(initial.applied).toMatchObject({ revision: 0, effectiveMode: "dry-run" });
+
+    const saved = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 0, patch: { mode: "paused", reuseMinAthMcap: 1 } }),
+    });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as SettingsView).settings).toMatchObject({
+      revision: 1,
+      mode: "paused",
+      reuseMinAthMcap: 1,
+    });
+
+    const stale = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 0, patch: { mode: "dry-run" } }),
+    });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()) as unknown).toMatchObject({ code: "revision_conflict" });
+
+    const live = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 1, patch: { mode: "live" } }),
+    });
+    expect(live.status).toBe(400);
+    expect((await live.json()) as unknown).toMatchObject({ code: "live_disabled" });
+
+    const invalid = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 1, patch: { bogus: 1 } }),
+    });
+    expect(invalid.status).toBe(400);
+    expect((await invalid.json()) as unknown).toMatchObject({ code: "invalid_settings" });
+    expect((await app.request("/api/settings", { method: "PUT", body: "{}" })).status).toBe(403);
+  });
+
+  it("allows requesting live when the dashboard's own environment is live", async () => {
+    const { app } = build({ envLive: true });
+    const live = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 0, patch: { mode: "live" } }),
+    });
+    expect(live.status).toBe(200);
+    expect(((await live.json()) as SettingsView).settings.mode).toBe("live");
+  });
+
+  it("serves and edits rules.yaml with etag checks and validation", async () => {
+    const { app } = build();
+    const view = (await (await app.request("/api/rules")).json()) as RulesView;
+    expect(view.rules.map((r) => r.handle)).toEqual(["tesla", "nvidia"]);
+    expect(view.resolved).toMatchObject({ ok: true });
+    expect(view.pairs.some((p) => p.symbol === "TSLA")).toBe(true);
+
+    const stale = await app.request("/api/rules", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ etag: "nope", defaults: null, rules: [] }),
+    });
+    expect(stale.status).toBe(409);
+
+    const edited = await app.request("/api/rules", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({
+        etag: view.etag,
+        defaults: { maxPerHour: 2 },
+        rules: [
+          { ...view.rules[1], index: 1, cooldownMinutes: 4 },
+          { ...view.rules[0], index: 0 },
+        ],
+      }),
+    });
+    expect(edited.status).toBe(200);
+    const after = (await edited.json()) as RulesView;
+    expect(after.rules.map((r) => r.handle)).toEqual(["nvidia", "tesla"]);
+    expect(after.raw).toContain("# first");
+    expect(after.raw).toContain("maxPerHour: 2");
+    expect(after.etag).not.toBe(view.etag);
+
+    const broken = await app.request("/api/rules", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({
+        etag: after.etag,
+        defaults: null,
+        rules: [{ index: 0, type: "account", handle: "x", pair: "NOPE" }],
+      }),
+    });
+    expect(broken.status).toBe(400);
+    expect((await broken.json()) as unknown).toMatchObject({ code: "invalid_rules" });
+
+    const raw = await app.request("/api/rules/raw", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ etag: after.etag, raw: "rules:\n  - { type: account, handle: a, pair: TSLA }\n" }),
+    });
+    expect(raw.status).toBe(200);
+    expect(((await raw.json()) as RulesView).rules).toHaveLength(1);
+    const badYaml = await app.request("/api/rules/raw", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ etag: "x", raw: "rules: [" }),
+    });
+    expect(badYaml.status).toBe(400);
+    expect((await badYaml.json()) as unknown).toMatchObject({ code: "invalid_yaml" });
   });
 
   it("explains that the UI is not built instead of a blank 404", async () => {
