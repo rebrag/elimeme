@@ -89,25 +89,35 @@ export interface SummaryInputs {
   numeraireHoldingsUsd: (number | null)[];
   gasWeiLaunches: bigint;
   gasWeiClaims: bigint;
+  gasWeiSwaps: bigint;
+  /** ETH that sales of holdings paid out; it left "holdings" and lives in the ETH balance now. */
+  receivedWeiSwaps: bigint;
 }
 
 export interface SummaryTotals {
   ethBalanceUsd: number | null;
   holdingsUsd: number | null;
   gasUsd: number | null;
+  /** Today's dollar value of the ETH that sales paid out. */
+  soldUsd: number | null;
   netUsd: number | null;
 }
 
 /**
- * Net P&L = fees still claimable + current value of what the wallet holds from launches - gas paid.
- * Claimed fees are not added on top: once claimed they sit in the wallet and are already counted as holdings.
+ * Net P&L = fees still claimable + current value of what the wallet holds from launches + ETH that sales of
+ * those holdings paid out - gas paid. Claimed fees are not added on top: once claimed they sit in the wallet
+ * and are counted as holdings until they are sold, and as sale proceeds after.
  */
 export function summarize(input: SummaryInputs): SummaryTotals {
   const ethBalanceUsd = weiToUsd(input.ethBalanceWei, input.ethUsd);
   const holdingsUsd = addUsd(...input.tokenHoldingsUsd, ...input.numeraireHoldingsUsd);
-  const gasUsd = weiToUsd(input.gasWeiLaunches + input.gasWeiClaims, input.ethUsd);
-  const netUsd = holdingsUsd === null || gasUsd === null ? null : input.unclaimedUsd + holdingsUsd - gasUsd;
-  return { ethBalanceUsd, holdingsUsd, gasUsd, netUsd };
+  const gasUsd = weiToUsd(input.gasWeiLaunches + input.gasWeiClaims + input.gasWeiSwaps, input.ethUsd);
+  const soldUsd = weiToUsd(input.receivedWeiSwaps, input.ethUsd);
+  const netUsd =
+    holdingsUsd === null || gasUsd === null || soldUsd === null
+      ? null
+      : input.unclaimedUsd + holdingsUsd + soldUsd - gasUsd;
+  return { ethBalanceUsd, holdingsUsd, gasUsd, soldUsd, netUsd };
 }
 
 export { WAD };

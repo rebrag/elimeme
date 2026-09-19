@@ -1,5 +1,6 @@
 /**
- * Local dashboard: balance, creator-fee income, gas costs and per-token cards, plus fee claiming from the hot wallet.
+ * Local dashboard: balance, creator-fee income, gas costs and per-token cards, plus fee claiming and selling
+ * holdings for ETH from the hot wallet.
  * Binds 127.0.0.1 only; the private key never leaves this process.
  *   npm run dashboard          build the UI, then serve it at http://127.0.0.1:4780
  *   npm run dashboard:api      API only (pair with `npm run dashboard:web` for hot reload)
@@ -16,6 +17,8 @@ import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
 import { PortfolioService } from "./service.js";
 import { DashboardStore } from "./store.js";
+import { SwapService } from "./swaps.js";
+import { TxQueue } from "./txqueue.js";
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -38,6 +41,7 @@ async function main(): Promise<void> {
     tweets: new SyndicationParentFetcher(log),
     log,
   });
+  const queue = new TxQueue();
   const claims = new ClaimService({
     publicClient: clients.publicClient,
     walletClient: clients.walletClient,
@@ -46,11 +50,23 @@ async function main(): Promise<void> {
     store,
     portfolio,
     log,
+    queue,
+  });
+  const swaps = new SwapService({
+    publicClient: clients.publicClient,
+    walletClient: clients.walletClient,
+    account: clients.account,
+    api,
+    store,
+    portfolio,
+    log,
+    queue,
   });
   const port = env.DASHBOARD_PORT;
   const app = createDashboardApp({
     portfolio,
     claims,
+    swaps,
     refreshFees: (token) => api.refreshBuilderFees(token, wallet),
     wallet,
     staticDir: env.DASHBOARD_STATIC_DIR,

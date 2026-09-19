@@ -23,6 +23,66 @@ export interface ClaimRecord {
   error: string | null;
 }
 
+export type SwapStatus = "pending" | "confirmed" | "failed";
+export type SwapProvider = "relay" | "rialto" | "zeroex";
+/** Where a pending swap is in its lifecycle; the UI turns it into copy. */
+export type SwapStep = "queued" | "quoting" | "approving" | "swapping" | "done";
+
+/** One sale of a held asset for ETH, sent from the hot wallet through long.xyz's quote router. */
+export interface SwapRecord {
+  id: string;
+  tokenAddress: Address;
+  symbol: string;
+  decimals: number;
+  /** A coin the bot launched, or a stock token it launched against. */
+  kind: "token" | "numeraire";
+  status: SwapStatus;
+  step: SwapStep;
+  provider: SwapProvider | null;
+  /** Tolerance the sale went through with; widened from the request when the router quoted more than the pool pays. */
+  slippageBps: number;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Raw units of the sold asset. */
+  amountIn: string;
+  /** ETH the quote promised, in wei; null until the quote arrives. */
+  expectedOutWei: string | null;
+  minOutWei: string | null;
+  /** ETH that actually landed, in wei, measured from the wallet balance around the swap block; null when unknown. */
+  receivedWei: string | null;
+  approveTxHash: Hex | null;
+  /** The swap transaction itself. */
+  txHash: Hex | null;
+  /** Gas for the approval plus the swap. */
+  gasWei: string | null;
+  error: string | null;
+}
+
+/** A live quote for selling one held asset for ETH; nothing is sent. */
+export interface SwapQuoteView {
+  tokenAddress: Address;
+  symbol: string;
+  decimals: number;
+  kind: "token" | "numeraire";
+  amountIn: string;
+  amountOutWei: string;
+  minOutWei: string;
+  provider: SwapProvider;
+  slippageBps: number;
+  priceImpactPct: number | null;
+  /** Whether the router needs an ERC-20 approval first (two transactions instead of one). */
+  needsApproval: boolean;
+  quotedAt: string;
+}
+
+export interface SwapRequest {
+  token: string;
+  /** Raw units to sell; the whole wallet balance when omitted. */
+  amount?: string;
+  /** 100 == 1%; the dashboard default applies when omitted. */
+  slippageBps?: number;
+}
+
 export interface FeesView {
   available: boolean;
   claimedUsd: number | null;
@@ -111,8 +171,12 @@ export interface Summary {
   numeraires: NumeraireHolding[];
   gasWeiLaunches: string;
   gasWeiClaims: string;
+  gasWeiSwaps: string;
   gasUsd: number | null;
-  /** unclaimed + holdings - gas (claimed fees already sit in holdings); null when a needed price was unavailable. */
+  /** ETH that conversions of holdings paid out, and its value at today's price. */
+  soldWei: string;
+  soldUsd: number | null;
+  /** unclaimed + holdings + sold - gas (claimed fees sit in holdings until sold); null when a needed price was unavailable. */
   netUsd: number | null;
   tokenCount: number;
   failedLaunches: number;
@@ -135,4 +199,5 @@ export interface ApiError {
   error: string;
   code?: string;
   claim?: ClaimRecord;
+  swap?: SwapRecord;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Summary } from "../../../src/dashboard/types.js";
 import { formatEth, formatUnits, formatUsd, shortAddress, timeAgo } from "../lib/format.js";
-import { CheckIcon, CopyIcon, ExternalIcon, RefreshIcon } from "./Icons.js";
+import { CheckIcon, CopyIcon, ExternalIcon, RefreshIcon, SwapIcon } from "./Icons.js";
 import { Stat } from "./Stat.js";
 
 interface Props {
@@ -9,6 +9,12 @@ interface Props {
   updatedAt: number | null;
   refreshing: boolean;
   onRefresh: () => void;
+  /** Opens the panel that sells held tokens for ETH. */
+  onConvert: () => void;
+  /** Whether the wallet holds anything a conversion could sell (or one is already running). */
+  convertible: boolean;
+  /** A sale is in flight right now. */
+  converting: boolean;
   explorerBase: string;
 }
 
@@ -17,7 +23,16 @@ function tone(value: number | null): "up" | "down" | "neutral" {
   return value > 0 ? "up" : "down";
 }
 
-export function SummaryHeader({ summary, updatedAt, refreshing, onRefresh, explorerBase }: Props) {
+export function SummaryHeader({
+  summary,
+  updatedAt,
+  refreshing,
+  onRefresh,
+  onConvert,
+  convertible,
+  converting,
+  explorerBase,
+}: Props) {
   const [copied, setCopied] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -77,6 +92,19 @@ export function SummaryHeader({ summary, updatedAt, refreshing, onRefresh, explo
           <button className="btn btn--ghost" onClick={onRefresh} disabled={refreshing} title="Fetch fresh data now">
             <RefreshIcon className={refreshing ? "spin" : ""} /> Refresh
           </button>
+          <button
+            className="btn btn--primary"
+            onClick={onConvert}
+            disabled={!convertible}
+            title={
+              convertible
+                ? "Sell the tokens and stock tokens the wallet holds for ETH, which pays for launches"
+                : "Nothing to convert: the wallet holds no tokens from its launches"
+            }
+          >
+            {converting ? <span className="spinner" aria-hidden="true" /> : <SwapIcon />}
+            {converting ? "Converting…" : "Convert to ETH"}
+          </button>
         </div>
       </div>
 
@@ -86,7 +114,13 @@ export function SummaryHeader({ summary, updatedAt, refreshing, onRefresh, explo
           label="Net P&L"
           value={formatUsd(summary.netUsd, { signed: true })}
           tone={tone(summary.netUsd)}
-          sub={summary.netUsd === null ? "needs an ETH price and token prices" : "claimable + holdings - gas"}
+          sub={
+            summary.netUsd === null
+              ? "needs an ETH price and token prices"
+              : summary.soldWei !== "0"
+                ? "claimable + holdings + sold - gas"
+                : "claimable + holdings - gas"
+          }
         />
         <Stat
           label="Claimable fees"
@@ -100,7 +134,7 @@ export function SummaryHeader({ summary, updatedAt, refreshing, onRefresh, explo
           label="Gas spent"
           value={formatUsd(summary.gasUsd)}
           tone={summary.gasUsd ? "down" : "neutral"}
-          sub={`${formatEth((BigInt(summary.gasWeiLaunches) + BigInt(summary.gasWeiClaims)).toString())} · ${summary.tokenCount} launches`}
+          sub={`${formatEth((BigInt(summary.gasWeiLaunches) + BigInt(summary.gasWeiClaims) + BigInt(summary.gasWeiSwaps)).toString())} · ${summary.tokenCount} launches`}
         />
         <Stat
           label="ETH balance"

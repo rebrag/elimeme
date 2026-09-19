@@ -2,12 +2,12 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Address, Hex } from "viem";
-import type { ClaimRecord, TweetView } from "./types.js";
+import type { ClaimRecord, SwapRecord, TweetView } from "./types.js";
 
 /**
  * The dashboard's own persistence, kept apart from the bot's state.json (which the bot process owns and rewrites).
- * Holds what is expensive or impossible to recompute: transaction receipts (gas paid), the claim history, and the
- * last good ETH price.
+ * Holds what is expensive or impossible to recompute: transaction receipts (gas paid), the claim and swap
+ * histories, and the last good ETH price.
  */
 
 const address = z
@@ -45,6 +45,29 @@ const ClaimRecordSchema: z.ZodType<ClaimRecord, unknown> = z.object({
   error: z.string().nullable(),
 });
 
+const SwapRecordSchema: z.ZodType<SwapRecord, unknown> = z.object({
+  id: z.string(),
+  tokenAddress: address,
+  symbol: z.string(),
+  decimals: z.number().int(),
+  kind: z.enum(["token", "numeraire"]),
+  status: z.enum(["pending", "confirmed", "failed"]),
+  step: z.enum(["queued", "quoting", "approving", "swapping", "done"]),
+  provider: z.enum(["relay", "rialto", "zeroex"]).nullable(),
+  /** Records from before tolerances were tracked carry the default. */
+  slippageBps: z.number().int().default(100),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+  amountIn: uint,
+  expectedOutWei: uint.nullable(),
+  minOutWei: uint.nullable(),
+  receivedWei: uint.nullable(),
+  approveTxHash: hex.nullable(),
+  txHash: hex.nullable(),
+  gasWei: uint.nullable(),
+  error: z.string().nullable(),
+});
+
 const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
   id: z.string(),
   url: z.string(),
@@ -55,20 +78,28 @@ const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
   fetchedAt: z.string(),
 });
 
-const DashboardStateSchema = z.object({
-  version: z.literal(1),
-  receipts: z.record(z.string(), ReceiptSchema).default({}),
-  claims: z.array(ClaimRecordSchema).default([]),
-  ethUsd: z.object({ price: z.number(), fetchedAt: z.string() }).nullable().default(null),
-  /** Trigger tweets by id; posts do not change, so they are fetched once. */
-  tweets: z.record(z.string(), TweetSchema).default({}),
-});
+/**
+ * Loose on purpose: a build that predates a field must carry it through untouched rather than drop it on its next
+ * write, since more than one checkout (worktrees, an older dashboard left running) can share this file.
+ */
+const DashboardStateSchema = z
+  .object({
+    version: z.literal(1),
+    receipts: z.record(z.string(), ReceiptSchema).default({}),
+    claims: z.array(ClaimRecordSchema).default([]),
+    swaps: z.array(SwapRecordSchema).default([]),
+    ethUsd: z.object({ price: z.number(), fetchedAt: z.string() }).nullable().default(null),
+    /** Trigger tweets by id; posts do not change, so they are fetched once. */
+    tweets: z.record(z.string(), TweetSchema).default({}),
+  })
+  .loose();
 type DashboardState = z.infer<typeof DashboardStateSchema>;
 
 const MAX_CLAIMS = 500;
+const MAX_SWAPS = 500;
 
 export class DashboardStore {
-  private state: DashboardState = { version: 1, receipts: {}, claims: [], ethUsd: null, tweets: {} };
+  private state: DashboardState = { version: 1, receipts: {}, claims: [], swaps: [], ethUsd: null, tweets: {} };
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly dir: string) {}
@@ -134,6 +165,45 @@ export class DashboardStore {
   /** Every gas payment recorded for claims, in wei. */
   get claimGasWei(): bigint {
     return this.state.claims.reduce((sum, c) => sum + (c.gasWei ? BigInt(c.gasWei) : 0n), 0n);
+  }
+
+  /** Newest first. */
+  get swaps(): SwapRecord[] {
+    return [...this.state.swaps].reverse();
+  }
+
+  findSwap(id: string): SwapRecord | undefined {
+    return this.state.swaps.find((s) => s.id === id);
+  }
+
+  pendingSwapFor(token: string): SwapRecord | undefined {
+    const t = token.toLowerCase();
+    return this.state.swaps.find((s) => s.status === "pending" && s.tokenAddress.toLowerCase() === t);
+  }
+
+  upsertSwap(record: SwapRecord): SwapRecord {
+    const i = this.state.swaps.findIndex((s) => s.id === record.id);
+    if (i >= 0) this.state.swaps[i] = record;
+    else this.state.swaps.push(record);
+    if (this.state.swaps.length > MAX_SWAPS) {
+      this.state.swaps.splice(0, this.state.swaps.length - MAX_SWAPS);
+    }
+    this.scheduleWrite();
+    return record;
+  }
+
+  /** ETH every confirmed sale paid out, in wei; a sale whose payout could not be measured counts its quote. */
+  get swapReceivedWei(): bigint {
+    return this.state.swaps.reduce((sum, s) => {
+      if (s.status !== "confirmed") return sum;
+      const wei = s.receivedWei ?? s.expectedOutWei;
+      return sum + (wei ? BigInt(wei) : 0n);
+    }, 0n);
+  }
+
+  /** Every gas payment recorded for swaps (approvals included), in wei. */
+  get swapGasWei(): bigint {
+    return this.state.swaps.reduce((sum, s) => sum + (s.gasWei ? BigInt(s.gasWei) : 0n), 0n);
   }
 
   getTweet(id: string): TweetView | undefined {

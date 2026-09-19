@@ -1,6 +1,7 @@
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { browserFetch, multipartForm } from "../http.js";
 import { BuilderFeesSchema, LongAssetSchema, type BuilderFees, type LongAsset } from "./assets.js";
+import { BestQuoteSchema, type BestQuote, type BestQuoteRequest } from "./swaps.js";
 import {
   BROWSER_USER_AGENT,
   LAUNCH_FACTORY_ADDRESS,
@@ -49,9 +50,10 @@ export interface PreparedLaunch {
 
 function extractMessage(body: unknown): string | undefined {
   if (!body || typeof body !== "object") return undefined;
-  const m = (body as { message?: unknown }).message;
-  if (typeof m === "string" && m.length > 0) return m;
-  if (Array.isArray(m) && m.every((x) => typeof x === "string")) return m.join(", ");
+  const { message, error } = body as { message?: unknown; error?: unknown };
+  if (typeof message === "string" && message.length > 0) return message;
+  if (Array.isArray(message) && message.every((x) => typeof x === "string")) return message.join(", ");
+  if (typeof error === "string" && error.length > 0) return error;
   return undefined;
 }
 
@@ -193,6 +195,27 @@ export class LongApi {
     const res = await this.get(`/assets/builder-fees?${q}`);
     const { result } = await this.json<{ result: unknown }>(res, "builder fees lookup");
     return BuilderFeesSchema.parse(result);
+  }
+
+  /**
+   * The best same-chain swap quote long.xyz can find across its routers (Relay, Rialto, 0x), with the
+   * transactions `user` must send. Quotes are short-lived: fetch one right before sending it.
+   */
+  async bestSwapQuote(input: BestQuoteRequest): Promise<BestQuote> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 15_000);
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/swap-quote/best`, {
+        method: "POST",
+        headers: this.headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify(input),
+        signal: ctrl.signal,
+      });
+      const body = await this.json<unknown>(res, "swap quote");
+      return BestQuoteSchema.parse(body);
+    } finally {
+      clearTimeout(t);
+    }
   }
 
   /** Asks long.xyz to re-index the fee balances (the app does this a few seconds after a claim confirms). */

@@ -97,3 +97,23 @@ export function SortIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function CloseIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M18 6L6 18" />
+      <path d="M6 6l12 12" />
+    </svg>
+  );
+}
+
+export function SwapIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 7h13" />
+      <path d="M14 4l3 3-3 3" />
+      <path d="M20 17H7" />
+      <path d="M10 14l-3 3 3 3" />
+    </svg>
+  );
+}

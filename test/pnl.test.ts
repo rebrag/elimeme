@@ -58,11 +58,14 @@ describe("pnl helpers", () => {
       numeraireHoldingsUsd: [3],
       gasWeiLaunches: 10n ** 15n,
       gasWeiClaims: 10n ** 15n,
+      gasWeiSwaps: 5n * 10n ** 14n,
+      receivedWeiSwaps: 10n ** 15n,
     });
     expect(totals.ethBalanceUsd).toBe(20);
     expect(totals.holdingsUsd).toBe(6);
-    expect(totals.gasUsd).toBe(4);
-    expect(totals.netUsd).toBe(12);
+    expect(totals.gasUsd).toBe(5);
+    expect(totals.soldUsd).toBe(2);
+    expect(totals.netUsd).toBe(13);
   });
 
   it("leaves net P&L unknown without an ETH price or a token price", () => {
@@ -74,6 +77,8 @@ describe("pnl helpers", () => {
       numeraireHoldingsUsd: [],
       gasWeiLaunches: 1n,
       gasWeiClaims: 0n,
+      gasWeiSwaps: 0n,
+      receivedWeiSwaps: 0n,
     };
     expect(summarize({ ...base, ethUsd: null }).netUsd).toBeNull();
     expect(summarize({ ...base, ethUsd: 1, tokenHoldingsUsd: [null] }).netUsd).toBeNull();

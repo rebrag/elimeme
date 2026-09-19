@@ -15,6 +15,7 @@ import {
 import { gasWeiOf } from "./pnl.js";
 import type { PortfolioService } from "./service.js";
 import type { DashboardStore } from "./store.js";
+import { TxQueue } from "./txqueue.js";
 import type { ClaimRecord } from "./types.js";
 
 export type ClaimErrorStatus = 404 | 409 | 422 | 502;
@@ -39,6 +40,8 @@ export interface ClaimDeps {
   store: DashboardStore;
   portfolio: PortfolioService;
   log: Logger;
+  /** Shared with every other sender on this wallet so nonces never race; a private one is used when omitted. */
+  queue?: TxQueue;
   /** Delay before asking long.xyz to re-index the fee balances after a confirmed claim. */
   refreshDelayMs?: number;
   confirmTimeoutMs?: number;
@@ -58,12 +61,13 @@ function shortMessage(err: unknown): string {
  * gas accounting and the long.xyz re-index run in the background and are visible through the claim record.
  */
 export class ClaimService {
-  private sending: Promise<unknown> = Promise.resolve();
+  private readonly queue: TxQueue;
   private readonly refreshDelayMs: number;
   private readonly confirmTimeoutMs: number;
   private readonly recheckAfterMs: number;
 
   constructor(private readonly d: ClaimDeps) {
+    this.queue = d.queue ?? new TxQueue();
     this.refreshDelayMs = d.refreshDelayMs ?? 3000;
     this.confirmTimeoutMs = d.confirmTimeoutMs ?? 120_000;
     this.recheckAfterMs = d.recheckAfterMs ?? 120_000;
@@ -124,7 +128,7 @@ export class ClaimService {
     }
     if (sim.fees0 === 0n && sim.fees1 === 0n) throw new ClaimError("Nothing to claim yet", 422, "nothing_to_claim");
 
-    const record = await this.enqueue(async () => {
+    const record = await this.queue.run(async () => {
       let txHash: Hex;
       try {
         txHash = await sendCollectFees(this.d.walletClient, pool);
@@ -151,13 +155,6 @@ export class ClaimService {
     });
     void this.confirm(record);
     return record;
-  }
-
-  /** One transaction at a time so the wallet's nonces never race. */
-  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.sending.then(fn, fn);
-    this.sending = run.catch(() => undefined);
-    return run;
   }
 
   private async confirm(record: ClaimRecord): Promise<void> {

@@ -11,6 +11,7 @@ const usdCompact = new Intl.NumberFormat("en-US", {
 });
 const numCompact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 const numFull = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+const numFine = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 export function formatUsd(
   value: number | null | undefined,
@@ -45,7 +46,7 @@ export function formatPct(fraction: number | null | undefined): string {
 export function formatUnits(
   raw: string | null | undefined,
   decimals: number,
-  opts: { compact?: boolean } = {},
+  opts: { compact?: boolean; fine?: boolean } = {},
 ): string {
   if (raw === null || raw === undefined || !/^\d+$/.test(raw)) return NA;
   const value = BigInt(raw);
@@ -55,13 +56,21 @@ export function formatUnits(
   const frac = value % base;
   const num = Number(whole) + Number(frac) / Number(base);
   if (opts.compact && num >= 1000) return numCompact.format(num);
+  if (opts.fine) return num < 0.000001 ? "<0.000001" : numFine.format(num);
   if (num < 0.0001) return "<0.0001";
   return numFull.format(num);
 }
 
-export function formatEth(wei: string | null | undefined): string {
-  const text = formatUnits(wei, 18);
+/** `fine` keeps six decimals: a sale of a few dollars of holdings is a few thousandths of an ETH. */
+export function formatEth(wei: string | null | undefined, opts: { fine?: boolean } = {}): string {
+  const text = formatUnits(wei, 18, opts);
   return text === NA ? NA : `${text} ETH`;
+}
+
+/** USD value of a wei amount at the given ETH price, or null without a price. */
+export function weiToUsd(wei: string | null | undefined, ethUsd: number | null): number | null {
+  if (wei === null || wei === undefined || ethUsd === null || !/^\d+$/.test(wei)) return null;
+  return (Number(BigInt(wei) / 10n ** 9n) / 1e9) * ethUsd;
 }
 
 export function shortAddress(address: string): string {

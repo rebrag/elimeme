@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ClaimRecord } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
 import { ClaimHistory } from "./components/ClaimHistory.js";
+import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { SortControl } from "./components/SortControl.js";
 import { SummaryHeader } from "./components/SummaryHeader.js";
+import { SwapHistory } from "./components/SwapHistory.js";
 import { TokenCard } from "./components/TokenCard.js";
 import { usePortfolio } from "./hooks/usePortfolio.js";
+import { useSwaps } from "./hooks/useSwaps.js";
 import { DEFAULT_DIRECTION, isSortKey, sortTokens, type SortDirection, type SortKey } from "./lib/sort.js";
 
 const EXPLORER = "https://robinhoodchain.blockscout.com";
@@ -59,6 +62,14 @@ export function App() {
   const { data, error, loading, refreshing, updatedAt, refresh } = usePortfolio();
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [sort, setSort] = useState<SortState>(loadSort);
+  /** When the convert panel was opened (ms), or null while closed; the panel shows sales started since then. */
+  const [convertOpenedAt, setConvertOpenedAt] = useState<number | null>(null);
+  // A settled sale changed the ETH and token balances; the RPC reflects them as soon as the receipt is in.
+  const onSwapSettled = useCallback(() => void refresh(), [refresh]);
+  const swaps = useSwaps(onSwapSettled);
+  const reloadSwaps = swaps.reload;
+  useEffect(() => void reloadSwaps(), [reloadSwaps, data?.summary.generatedAt]);
+  const closeConvert = useCallback(() => setConvertOpenedAt(null), []);
 
   const loadClaims = useCallback(() => {
     api
@@ -89,6 +100,7 @@ export function App() {
   );
 
   const tokens = useMemo(() => (data ? sortTokens(data.tokens, sort.key, sort.direction) : []), [data, sort]);
+  const convertible = data ? holdingsOf(data).length > 0 || swaps.pendingByToken.size > 0 : false;
 
   return (
     <main className="page">
@@ -99,7 +111,19 @@ export function App() {
           updatedAt={updatedAt}
           refreshing={refreshing}
           onRefresh={() => void refresh()}
+          onConvert={() => setConvertOpenedAt(Date.now())}
+          convertible={convertible}
+          converting={swaps.pendingByToken.size > 0}
           explorerBase={EXPLORER}
+        />
+      )}
+      {convertOpenedAt !== null && data && (
+        <ConvertPanel
+          portfolio={data}
+          swaps={swaps}
+          openedAt={convertOpenedAt}
+          explorerBase={EXPLORER}
+          onClose={closeConvert}
         />
       )}
       {loading && !data ? (
@@ -125,6 +149,7 @@ export function App() {
                 <TokenCard key={t.address} token={t} onClaimed={onClaimed} explorerBase={EXPLORER} />
               ))}
             </div>
+            <SwapHistory swaps={swaps.swaps} explorerBase={EXPLORER} />
             <ClaimHistory claims={claims} tokens={data.tokens} explorerBase={EXPLORER} />
           </>
         )
