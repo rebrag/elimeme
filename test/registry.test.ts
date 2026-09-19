@@ -1,0 +1,88 @@
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { record } from "./helpers/instance.js";
+import {
+  clearControl,
+  instanceFile,
+  listInstances,
+  pathKey,
+  readControl,
+  readInstance,
+  removeInstance,
+  samePath,
+  STALE_AFTER_MS,
+  writeControl,
+  writeInstance,
+} from "../src/runtime/registry.js";
+
+describe("instance registry", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "elimeme-registry-"));
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  it("lists live instances oldest first, flagging the one on the caller's state directory", async () => {
+    await writeInstance(dir, record({ pid: 2, startedAt: "2026-09-19T10:00:00Z", stateDir: "C:/other/state" }));
+    await writeInstance(dir, record({ pid: 1, startedAt: "2026-09-19T09:00:00Z" }));
+    const list = await listInstances(dir, { isAlive: () => true, hereStateDir: "c:\\repo\\state", platform: "win32" });
+    expect(list.map((i) => [i.pid, i.here, i.stale])).toEqual([
+      [1, true, false],
+      [2, false, false],
+    ]);
+  });
+
+  it("removes records of dead pids and marks old heartbeats stale", async () => {
+    const old = new Date(Date.now() - STALE_AFTER_MS - 1000).toISOString();
+    await writeInstance(dir, record({ pid: 7 }));
+    await writeInstance(dir, record({ pid: 8, heartbeatAt: old }));
+    await writeControl(dir, 7, { action: "stop", requestedAt: old, by: "test", drainTimeoutMs: 1 });
+    const list = await listInstances(dir, { isAlive: (pid) => pid === 8 });
+    expect(list.map((i) => [i.pid, i.stale])).toEqual([[8, true]]);
+    expect(await readdir(dir)).toEqual(["8.json"]);
+  });
+
+  it("skips unreadable files and an empty or missing directory", async () => {
+    expect(await listInstances(join(dir, "missing"))).toEqual([]);
+    await writeFile(instanceFile(dir, 5), "{ nope", "utf8");
+    await writeFile(join(dir, "notes.txt"), "x", "utf8");
+    expect(await listInstances(dir, { isAlive: () => true })).toEqual([]);
+  });
+
+  it("fills blanks in a record from another build", async () => {
+    await writeFile(
+      instanceFile(dir, 9),
+      JSON.stringify({
+        pid: 9,
+        startedAt: "2026-09-19T09:00:00Z",
+        heartbeatAt: new Date().toISOString(),
+        cwd: "x",
+        stateDir: "y",
+      }),
+      "utf8",
+    );
+    const read = await readInstance(dir, 9);
+    expect(read?.phase).toBe("running");
+    expect(read?.build.packageVersion).toBe("0.0.0");
+    expect(read?.feed.connected).toBe(false);
+  });
+
+  it("round-trips the control file and clears it with the instance", async () => {
+    await writeControl(dir, 3, { action: "stop", requestedAt: "now", by: "dashboard", drainTimeoutMs: 5000 });
+    expect(await readControl(dir, 3)).toMatchObject({ action: "stop", by: "dashboard" });
+    await clearControl(dir, 3);
+    expect(await readControl(dir, 3)).toBeNull();
+    await writeInstance(dir, record({ pid: 3 }));
+    await writeControl(dir, 3, { action: "stop", requestedAt: "now", by: "dashboard", drainTimeoutMs: 5000 });
+    await removeInstance(dir, 3);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("compares paths by identity, not spelling", () => {
+    expect(samePath("C:\\Repo\\state", "c:/repo/state/", "win32")).toBe(true);
+    expect(samePath("/a/state", "/a/State", "linux")).toBe(false);
+    expect(pathKey("C:\\x\\..\\y", "win32")).toBe("c:/y");
+  });
+});

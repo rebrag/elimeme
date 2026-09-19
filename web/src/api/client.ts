@@ -1,8 +1,14 @@
 import type {
   ApiError,
+  BotOverview,
   ClaimRecord,
   FeesView,
+  InstanceView,
   Portfolio,
+  RulesEdit,
+  RulesView,
+  SettingsSeeds,
+  SettingsView,
   SwapQuoteView,
   SwapRecord,
   SwapRequest,
@@ -20,6 +26,7 @@ export class ApiClientError extends Error {
     readonly code?: string,
     readonly claim?: ClaimRecord,
     readonly swap?: SwapRecord,
+    readonly logTail?: string[],
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -37,9 +44,20 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     const err = (body ?? {}) as Partial<ApiError>;
-    throw new ApiClientError(err.error ?? `${res.status} ${res.statusText}`, res.status, err.code, err.claim, err.swap);
+    throw new ApiClientError(
+      err.error ?? `${res.status} ${res.statusText}`,
+      res.status,
+      err.code,
+      err.claim,
+      err.swap,
+      err.logTail,
+    );
   }
   return body as T;
+}
+
+function postJson<T>(path: string, body: unknown, method = "POST"): Promise<T> {
+  return request<T>(path, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
 }
 
 export const api = {
@@ -61,4 +79,21 @@ export const api = {
     }),
   startSwap: (body: SwapRequest) =>
     request<{ swap: SwapRecord }>("/api/swaps", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
+
+  // The bot process, its settings, and its rules.
+  bot: (signal?: AbortSignal) => request<BotOverview>("/api/bot", signal ? { signal } : {}),
+  startBot: () => request<{ instance: InstanceView }>("/api/bot/start", { method: "POST" }),
+  stopBot: (pid: number, drainTimeoutMs?: number) =>
+    postJson<{ pid: number; requestedAt: string }>("/api/bot/stop", { pid, drainTimeoutMs }),
+  killBot: (pid: number) => postJson<{ pid: number }>("/api/bot/kill", { pid }),
+  restartBot: () => request<{ instance: InstanceView }>("/api/bot/restart", { method: "POST" }),
+  forgetBot: (pid: number) => request<null>(`/api/bot/instances/${pid}`, { method: "DELETE" }),
+  botLog: (pid: number | null, lines: number) =>
+    request<{ file: string; lines: string[] }>(`/api/bot/log?lines=${lines}${pid === null ? "" : `&pid=${pid}`}`),
+  settings: () => request<SettingsView>("/api/settings"),
+  saveSettings: (revision: number, patch: Partial<SettingsSeeds>) =>
+    postJson<SettingsView>("/api/settings", { revision, patch }, "PUT"),
+  rules: () => request<RulesView>("/api/rules"),
+  saveRules: (edit: RulesEdit) => postJson<RulesView>("/api/rules", edit, "PUT"),
+  saveRulesRaw: (etag: string, raw: string) => postJson<RulesView>("/api/rules/raw", { etag, raw }, "PUT"),
 };

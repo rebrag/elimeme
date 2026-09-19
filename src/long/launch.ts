@@ -6,11 +6,27 @@ import { pickTicker, type TickerReader } from "./factory.js";
 import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
 import type { LogoFinder } from "../brain/reuse.js";
-import type { ResolvedRule } from "../config/rules.js";
+import type { ImageMode, ResolvedRule } from "../config/rules.js";
+import { effectiveImageMode } from "../config/settings.js";
+import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
 import { ROBINHOOD_EXPLORER_URL } from "./constants.js";
+
+/** What the launcher reads from the runtime settings; snapshotted once per launch. */
+export interface LaunchSettings {
+  /** Whether this launch may send the transaction. */
+  live: boolean;
+  /** Global image policy; "rules" keeps each rule's own mode. */
+  imageSource: ImageSource;
+  /** On a `reuse` mode miss: skip the launch, or fall through to the rule's fallbacks. */
+  reuseMissPolicy: ReuseMissPolicy;
+  /** Cap for opportunistic generation when a `cached` rule has nothing cached. */
+  liveImageTimeoutMs: number;
+  /** Cap for the fresh per-tweet picture on `generate` rules. */
+  generateImageTimeoutMs: number;
+}
 
 export interface LaunchDeps {
   clients: Clients;
@@ -22,11 +38,8 @@ export interface LaunchDeps {
   reuse: LogoFinder;
   parents: ParentFetcher;
   log: Logger;
-  live: boolean;
-  /** Cap for opportunistic generation when a `cached` rule has nothing cached. */
-  liveImageTimeoutMs: number;
-  /** Cap for the fresh per-tweet picture on `generate` rules. */
-  generateImageTimeoutMs: number;
+  /** The settings in force, read at the start of each launch so a change mid-flight cannot mix policies. */
+  settings: () => LaunchSettings;
 }
 
 export interface LaunchResult {
@@ -36,6 +49,8 @@ export interface LaunchResult {
   pairSymbol: string;
   numeraire: Address;
   idea: CoinIdea;
+  /** The image mode the launch ran with, after the global override. */
+  imageMode: ImageMode;
   imageSource: ImageBytes["source"];
   imageCid: string;
   metadataCid: string;
@@ -65,6 +80,8 @@ export class Launcher {
     const timings: Record<string, number> = {};
     const mark = (k: string) => (timings[k] = Date.now() - t0);
     const { log } = this.d;
+    const settings = this.d.settings();
+    const mode = effectiveImageMode(rule, settings.imageSource);
     const pair = rule.pair;
     const wallet = this.d.clients.account.address;
 
@@ -85,7 +102,7 @@ export class Launcher {
         })
       : Promise.resolve(undefined);
     const inspection: Promise<ImageCheck> =
-      firstImage && (rule.requireMeme || rule.image === "cached")
+      firstImage && (rule.requireMeme || mode === "cached")
         ? picture
             .then((p) => (p ? this.d.brain.inspectImage(p) : NO_IMAGE))
             .catch((err: Error) => {
@@ -101,7 +118,7 @@ export class Launcher {
 
     // 2. Think and authenticate concurrently.
     // The keyword only themes the cached fallback picture; on generate rules it would steer the idea away from the tweet.
-    const hint = rule.image === "generate" ? undefined : rule.keyword;
+    const hint = mode === "generate" ? undefined : rule.keyword;
     const [idea, token, check, tweetPicture] = await Promise.all([
       this.d.brain.coinIdea(tweet, pair, hint),
       this.d.privy.getAccessToken(),
@@ -109,11 +126,11 @@ export class Launcher {
       picture,
     ]);
     mark("think");
-    log.info({ idea, check, image: firstImage, parent: tweet.parent?.url }, "coin idea");
+    log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
 
     // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([
-      this.chooseImage(rule, idea, tweet, tweetPicture, check),
+      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check),
       pickTicker(this.d.factory, idea.ticker, idea.alternates),
     ]);
     mark("image+ticker");
@@ -156,6 +173,7 @@ export class Launcher {
       pairSymbol: pair.symbol,
       numeraire: pair.address as Address,
       idea,
+      imageMode: mode,
       imageSource: image.source,
       imageCid,
       metadataCid,
@@ -164,7 +182,7 @@ export class Launcher {
       timings,
     };
 
-    if (!this.d.live) {
+    if (!settings.live) {
       log.warn({ ...base, calldataBytes: (prepared.data.length - 2) / 2 }, "DRY RUN: would send launch tx");
       return { ...base, dryRun: true, txHash: null };
     }
@@ -202,16 +220,19 @@ export class Launcher {
   }
 
   /**
-   * Image policy by rule mode, each step falling through to the next on failure:
+   * Image policy by mode (the rule's own, or the global override), each step falling through to the next on failure:
    *   tweet     the tweet's own picture
    *   generate  redraw the tweet's (or parent post's) picture into a logo, else draw the idea's scene from scratch
    *   cached    the tweet's picture if it shows an animal
-   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name
+   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name; with the "skip" miss policy
+   *             a miss ends the launch here instead of falling through
    * then the pre-generated keyword picture, an opportunistic keyword generation (not for `generate`, which
    * already tried), and finally the rule's fallback file.
    */
   private async chooseImage(
     rule: ResolvedRule,
+    mode: ImageMode,
+    settings: LaunchSettings,
     idea: CoinIdea,
     tweet: TweetEvent,
     tweetPicture: ImageBytes | undefined,
@@ -219,12 +240,12 @@ export class Launcher {
   ): Promise<ImageBytes> {
     const { images, reuse, log } = this.d;
     const warn = (what: string, err: unknown) =>
-      log.warn({ err: (err as Error).message, mode: rule.image }, `${what}; falling back`);
+      log.warn({ err: (err as Error).message, mode }, `${what}; falling back`);
 
-    if (rule.image === "tweet") {
+    if (mode === "tweet") {
       if (tweetPicture) return tweetPicture;
-    } else if (rule.image === "generate") {
-      const timeout = this.d.generateImageTimeoutMs;
+    } else if (mode === "generate") {
+      const timeout = settings.generateImageTimeoutMs;
       const parentImage = tweet.parent?.mediaUrls[0];
       try {
         const reference =
@@ -239,9 +260,12 @@ export class Launcher {
       } catch (err) {
         warn("image generation failed", err);
       }
-    } else if (rule.image === "reuse") {
+    } else if (mode === "reuse") {
       const reused = await reuse.findLogo(idea, tweet.id);
       if (reused) return reused;
+      if (settings.reuseMissPolicy === "skip") {
+        throw new LaunchSkipped(`no proven gmgn.ai coin to borrow a logo from for "${idea.name}" ($${idea.ticker})`);
+      }
     } else if (check.isAnimal && tweetPicture) {
       return tweetPicture;
     }
@@ -249,11 +273,11 @@ export class Launcher {
     // Speed first: a pre-generated image for the rule's keyword is used immediately.
     const cachedRule = rule.keyword ? await images.cached(rule.keyword) : undefined;
     if (cachedRule) return cachedRule;
-    if (rule.image !== "generate" && idea.keyword && images.canGenerate) {
+    if (mode !== "generate" && idea.keyword && images.canGenerate) {
       const live = await images.cached(idea.keyword);
       if (live) return live;
       try {
-        return await images.generate(idea.keyword, rule.pair.name, this.d.liveImageTimeoutMs);
+        return await images.generate(idea.keyword, rule.pair.name, settings.liveImageTimeoutMs);
       } catch (err) {
         warn(`live image generation for "${idea.keyword}" failed`, err);
       }

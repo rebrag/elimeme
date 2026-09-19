@@ -1,29 +1,69 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Address } from "viem";
+import { z } from "zod";
+import type { Pair } from "../config/pairs.js";
+import {
+  readSettings,
+  SettingsConflict,
+  settingsFile,
+  SettingsPatchSchema,
+  writeSettings,
+} from "../config/settings.js";
 import type { Logger } from "../logger.js";
 import { ROBINHOOD_CHAIN_ID } from "../long/constants.js";
+import { BotError, type BotService } from "./bots.js";
 import { ClaimError, type ClaimService } from "./claims.js";
+import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
 import { SwapError, type SwapService } from "./swaps.js";
-import type { ApiError, HealthView, SwapRequest } from "./types.js";
+import type { ApiError, HealthView, RulesEdit, RulesView, SettingsSeeds, SettingsView, SwapRequest } from "./types.js";
 
 /** Browsers cannot add this header from a plain form or cross-site request, which is what keeps claims local. */
 export const REQUEST_HEADER = "x-requested-with";
 export const REQUEST_HEADER_VALUE = "elimeme-dashboard";
 
+export interface SettingsDeps {
+  /** The state directory whose settings.json this dashboard edits. */
+  stateDir: string;
+  seeds: SettingsSeeds;
+  /** LIVE from this dashboard's environment; the live mode cannot be requested when it is off. */
+  envLive: boolean;
+  /** Whether an OpenAI key is configured, so the UI can explain why generation would fail. */
+  canGenerate: boolean;
+}
+
+export interface RulesDeps {
+  /** Absolute path of the rules.yaml this dashboard edits. */
+  file: string;
+  pairs: Pair[];
+}
+
 export interface ServerDeps {
   portfolio: PortfolioService;
   claims: ClaimService;
   swaps: SwapService;
+  bots: BotService;
+  settings: SettingsDeps;
+  rules: RulesDeps;
   /** Also accepts a refresh of the long.xyz fee index; used by the Claim flow's manual refresh. */
   refreshFees: (token: Address) => Promise<unknown>;
   wallet: Address;
   staticDir: string;
   allowedOrigins: string[];
   log: Logger;
+}
+
+class BodyError extends Error {
+  constructor(
+    message: string,
+    readonly code: string = "invalid_body",
+  ) {
+    super(message);
+    this.name = "BodyError";
+  }
 }
 
 /** The body of a swap request; field validation happens in the service so every caller gets the same errors. */
@@ -44,6 +84,32 @@ async function swapRequest(body: Promise<unknown>): Promise<SwapRequest> {
   if (slippageBps !== undefined) out.slippageBps = Number(slippageBps);
   return out;
 }
+
+/** Parses a JSON body against a schema; failures become 400s with the schema's own message. */
+async function parseBody<T>(c: Context, schema: z.ZodType<T>, code = "invalid_body"): Promise<T> {
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    throw new BodyError("Request body must be JSON", code);
+  }
+  const result = schema.safeParse(raw);
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
+    throw new BodyError(issues, code);
+  }
+  return result.data;
+}
+
+const PidBody = z.object({ pid: z.number().int().positive() });
+const StopBody = PidBody.extend({ drainTimeoutMs: z.number().int().positive().max(3_600_000).optional() });
+const SettingsBody = z.object({ revision: z.number().int().nonnegative(), patch: SettingsPatchSchema });
+const RulesBody = z.object({
+  etag: z.string().min(1),
+  defaults: z.record(z.string(), z.unknown()).nullable(),
+  rules: z.array(z.record(z.string(), z.unknown()).and(z.object({ index: z.number().int().nonnegative().nullable() }))),
+});
+const RawRulesBody = z.object({ etag: z.string().min(1), raw: z.string() });
 
 export function createDashboardApp(d: ServerDeps): Hono {
   const app = new Hono();
@@ -115,6 +181,115 @@ export function createDashboardApp(d: ServerDeps): Hono {
     return c.json(swap);
   });
 
+  // ---- the bot process ----
+
+  app.get("/api/bot", async (c) => c.json(await d.bots.overview()));
+
+  app.post("/api/bot/start", async (c) => c.json({ instance: await d.bots.start() }, 202));
+
+  app.post("/api/bot/stop", async (c) => {
+    const { pid, drainTimeoutMs } = await parseBody(c, StopBody);
+    return c.json(await d.bots.stop(pid, drainTimeoutMs), 202);
+  });
+
+  app.post("/api/bot/kill", async (c) => {
+    const { pid } = await parseBody(c, PidBody);
+    await d.bots.kill(pid);
+    return c.json({ pid });
+  });
+
+  app.post("/api/bot/restart", async (c) => c.json({ instance: await d.bots.restart() }, 202));
+
+  app.delete("/api/bot/instances/:pid", async (c) => {
+    const pid = Number(c.req.param("pid"));
+    if (!Number.isInteger(pid) || pid <= 0) return c.json<ApiError>({ error: "Bad pid", code: "invalid_body" }, 400);
+    await d.bots.forget(pid);
+    return c.body(null, 204);
+  });
+
+  app.get("/api/bot/log", async (c) => {
+    const pidParam = c.req.query("pid");
+    const pid = pidParam ? Number(pidParam) : null;
+    const lines = Number(c.req.query("lines") ?? 200);
+    return c.json(await d.bots.logTail(Number.isInteger(pid) ? pid : null, Number.isFinite(lines) ? lines : 200));
+  });
+
+  // ---- settings.json ----
+
+  const settingsView = async (): Promise<SettingsView> => {
+    const [read, overview] = await Promise.all([
+      readSettings(d.settings.stateDir, d.settings.seeds),
+      d.bots.overview(),
+    ]);
+    const here = overview.here;
+    return {
+      settings: read.settings,
+      file: settingsFile(d.settings.stateDir),
+      exists: read.exists,
+      env: { live: d.settings.envLive, canGenerate: d.settings.canGenerate },
+      applied: here ? { ...here.settings, effectiveMode: here.effectiveMode } : null,
+    };
+  };
+
+  app.get("/api/settings", async (c) => c.json(await settingsView()));
+
+  app.put("/api/settings", async (c) => {
+    const { revision, patch } = await parseBody(c, SettingsBody, "invalid_settings");
+    if (patch.mode === "live" && !d.settings.envLive) {
+      return c.json<ApiError>(
+        {
+          error: "LIVE=false in this dashboard's environment; a bot started from here can only dry-run",
+          code: "live_disabled",
+        },
+        400,
+      );
+    }
+    await writeSettings(d.settings.stateDir, patch, revision, d.settings.seeds);
+    d.log.info({ revision: revision + 1, patch }, "settings saved");
+    return c.json(await settingsView());
+  });
+
+  // ---- rules.yaml ----
+
+  const rulesView = async (): Promise<RulesView> => {
+    const doc = await readRulesFile(d.rules.file);
+    let inspection: Pick<RulesView, "defaults" | "rules" | "resolved">;
+    try {
+      inspection = inspectRules(doc.text, d.rules.pairs);
+    } catch (err) {
+      inspection = { defaults: null, rules: [], resolved: { ok: false, error: (err as Error).message } };
+    }
+    return {
+      file: d.rules.file,
+      etag: doc.etag,
+      mtimeMs: doc.mtimeMs,
+      raw: doc.text,
+      ...inspection,
+      pairs: d.rules.pairs.map((p) => ({ symbol: p.symbol, name: p.name, available: p.available !== false })),
+    };
+  };
+
+  app.get("/api/rules", async (c) => c.json(await rulesView()));
+
+  app.put("/api/rules", async (c) => {
+    const edit = (await parseBody(c, RulesBody)) as unknown as RulesEdit;
+    const current = await readRulesFile(d.rules.file);
+    if (current.etag !== edit.etag) {
+      throw new RulesError("rules.yaml changed since it was loaded; reload and try again", 409, "etag_conflict");
+    }
+    const next = applyRulesEdit(current.text, edit);
+    await saveRulesText(d.rules.file, next, edit.etag, d.rules.pairs);
+    d.log.info({ rules: edit.rules.length }, "rules saved");
+    return c.json(await rulesView());
+  });
+
+  app.put("/api/rules/raw", async (c) => {
+    const { etag, raw } = await parseBody(c, RawRulesBody);
+    await saveRulesText(d.rules.file, raw, etag, d.rules.pairs);
+    d.log.info({ bytes: raw.length }, "rules saved (raw)");
+    return c.json(await rulesView());
+  });
+
   app.all("/api/*", (c) => c.json<ApiError>({ error: "Not found", code: "not_found" }, 404));
 
   app.onError((err, c) => {
@@ -128,6 +303,15 @@ export function createDashboardApp(d: ServerDeps): Hono {
       if (err.swap) body.swap = err.swap;
       return c.json(body, err.status);
     }
+    if (err instanceof BotError) {
+      const body: ApiError = { error: err.message, code: err.code };
+      if (err.logTail) body.logTail = err.logTail;
+      return c.json(body, err.status);
+    }
+    if (err instanceof RulesError) return c.json<ApiError>({ error: err.message, code: err.code }, err.status);
+    if (err instanceof SettingsConflict)
+      return c.json<ApiError>({ error: err.message, code: "revision_conflict" }, 409);
+    if (err instanceof BodyError) return c.json<ApiError>({ error: err.message, code: err.code }, 400);
     d.log.error({ err: err.message, path: c.req.path }, "dashboard request failed");
     return c.json<ApiError>({ error: "Internal error", code: "internal" }, 500);
   });

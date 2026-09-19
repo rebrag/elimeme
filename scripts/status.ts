@@ -5,13 +5,23 @@
  */
 import { formatEther } from "viem";
 import { buildApp } from "../src/app.js";
+import { describeEstimate, estimateLaunch, rulesCostFromConfig } from "../src/config/pricing.js";
+import { formatVersion } from "../src/config/version.js";
 import { ROBINHOOD_EXPLORER_URL } from "../src/long/constants.js";
 
 const app = await buildApp();
 const { clients, store, env } = app;
 const wei = await clients.publicClient.getBalance({ address: clients.account.address });
 
-console.log(`mode:      ${env.LIVE ? "LIVE" : "dry-run"}`);
+const settings = app.settings.current;
+console.log(
+  `mode:      ${app.effectiveMode()} (settings.json rev ${settings.revision} asks for ${settings.mode}; LIVE=${env.LIVE})`,
+);
+console.log(
+  `images:    ${settings.imageSource === "rules" ? "per rule" : `every rule: ${settings.imageSource}`}, on a gmgn miss: ${settings.reuseMissPolicy}`,
+);
+console.log(`credits:   ${describeEstimate(estimateLaunch(settings, rulesCostFromConfig(app.rules)))}`);
+console.log(`build:     ${formatVersion(app.version)}`);
 console.log(`wallet:    ${clients.account.address}`);
 console.log(`balance:   ${formatEther(wei)} ETH on Robinhood Chain`);
 console.log(`explorer:  ${ROBINHOOD_EXPLORER_URL}/address/${clients.account.address}`);

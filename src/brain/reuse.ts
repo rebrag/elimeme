@@ -4,6 +4,7 @@ import { browserFetch } from "../http.js";
 import { BROWSER_USER_AGENT } from "../long/constants.js";
 import type { Logger } from "../logger.js";
 import type { CoinIdea } from "./claude.js";
+import { live, type Live } from "../config/settings.js";
 import { keepsWholeTicker } from "../config/ticker-suffixes.js";
 import { extensionFor, saveImage, slug, type ImageBytes } from "./images.js";
 
@@ -203,9 +204,9 @@ export class GmgnLogoFinder implements LogoFinder {
   constructor(
     private readonly cacheDir: string,
     private readonly log: Logger,
-    private readonly minAthMcap = 25_000,
+    private readonly minAthMcap: Live<number> = 25_000,
     /** One budget shared by the search and the logo download; both are on the launch critical path. */
-    private readonly timeoutMs = 5_000,
+    private readonly timeoutMs: Live<number> = 5_000,
     private readonly fetchImpl: typeof fetch = browserFetch,
   ) {}
 
@@ -265,13 +266,13 @@ export class GmgnLogoFinder implements LogoFinder {
 
   async findLogo(idea: CoinIdea, tweetId: string): Promise<ImageBytes | undefined> {
     const started = Date.now();
-    const deadline = started + this.timeoutMs;
+    const deadline = started + live(this.timeoutMs);
     const remaining = () => Math.max(1, deadline - Date.now());
     let query: string[] = [idea.name];
     try {
       const { queries, coins } = await this.searchAll(idea, AbortSignal.timeout(remaining()));
       query = queries;
-      const ranked = rankCandidates(idea, coins, this.minAthMcap);
+      const ranked = rankCandidates(idea, coins, live(this.minAthMcap));
       const pick = ranked[0];
       if (!pick) {
         this.log.info({ tweetId, query, candidates: coins.length, ms: Date.now() - started }, "no reusable logo");

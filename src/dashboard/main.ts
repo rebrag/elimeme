@@ -7,14 +7,18 @@
  * From a linked git worktree the ports shift by a per-worktree offset so two dashboards never collide; PORT or
  * DASHBOARD_PORT still override (see src/config/ports.ts).
  */
+import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { loadEnv } from "../config/env.js";
+import { seedsFromEnv } from "../config/settings.js";
+import { formatVersion, resolveVersion } from "../config/version.js";
 import { loopbackOrigins } from "../config/ports.js";
 import { loadPairs } from "../config/pairs.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
 import { createClients } from "../long/chain.js";
+import { BotService } from "./bots.js";
 import { ClaimService } from "./claims.js";
 import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
@@ -66,10 +70,29 @@ async function main(): Promise<void> {
     queue,
   });
   const { api: port, web: webPort, worktree } = env.ports;
+  const version = resolveVersion();
+  const bots = new BotService({
+    home: env.ELIMEME_HOME,
+    cwd: process.cwd(),
+    stateDir: resolve(env.STATE_DIR),
+    rulesFile: resolve(env.RULES_FILE),
+    cacheDir: resolve(env.CACHE_DIR),
+    version,
+    envLive: env.LIVE,
+    log: log.child({ mod: "bots" }),
+  });
   const app = createDashboardApp({
     portfolio,
     claims,
     swaps,
+    bots,
+    settings: {
+      stateDir: resolve(env.STATE_DIR),
+      seeds: seedsFromEnv(env),
+      envLive: env.LIVE,
+      canGenerate: env.OPENAI_API_KEY !== undefined,
+    },
+    rules: { file: resolve(env.RULES_FILE), pairs },
     refreshFees: (token) => api.refreshBuilderFees(token, wallet),
     wallet,
     staticDir: env.DASHBOARD_STATIC_DIR,
@@ -79,7 +102,7 @@ async function main(): Promise<void> {
 
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port }, (info) => {
     log.info(
-      { wallet, stateDir: env.STATE_DIR, worktree, webPort },
+      { wallet, stateDir: env.STATE_DIR, worktree, webPort, version: formatVersion(version), envLive: env.LIVE },
       `dashboard listening on http://127.0.0.1:${info.port}`,
     );
   });

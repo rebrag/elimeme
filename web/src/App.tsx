@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { estimateLaunch } from "../../src/config/pricing.js";
 import type { ClaimRecord } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
+import { BotPanel } from "./components/BotPanel.js";
 import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
+import { HowItWorks } from "./components/HowItWorks.js";
+import { LogTail } from "./components/LogTail.js";
+import { OpsBlock } from "./components/OpsBlock.js";
+import { RulesEditor } from "./components/RulesEditor.js";
+import { SettingsPanel } from "./components/SettingsPanel.js";
 import { SortControl } from "./components/SortControl.js";
 import { SummaryHeader } from "./components/SummaryHeader.js";
 import { SwapHistory } from "./components/SwapHistory.js";
 import { TokenCard } from "./components/TokenCard.js";
+import { useBot } from "./hooks/useBot.js";
 import { usePortfolio } from "./hooks/usePortfolio.js";
+import { useRules } from "./hooks/useRules.js";
+import { useSettings } from "./hooks/useSettings.js";
 import { useSwaps } from "./hooks/useSwaps.js";
+import { rulesCostInput } from "./lib/costs.js";
 import { DEFAULT_DIRECTION, isSortKey, sortTokens, type SortDirection, type SortKey } from "./lib/sort.js";
 
 const EXPLORER = "https://robinhoodchain.blockscout.com";
@@ -71,6 +82,14 @@ export function App() {
   useEffect(() => void reloadSwaps(), [reloadSwaps, data?.summary.generatedAt]);
   const closeConvert = useCallback(() => setConvertOpenedAt(null), []);
 
+  // The bot's own status, and the two files that configure it. Each file reloads when the running bot reports
+  // that it has picked up a newer version, so a change made elsewhere shows up here without a refresh.
+  const bot = useBot();
+  const here = bot.data?.here ?? null;
+  const settings = useSettings(`${here?.pid ?? "none"}:${here?.settings.revision ?? 0}`);
+  const rules = useRules(`${here?.pid ?? "none"}:${here?.rules.mtimeMs ?? 0}`);
+  const [logOpen, setLogOpen] = useState(false);
+
   const loadClaims = useCallback(() => {
     api
       .claims()
@@ -126,6 +145,36 @@ export function App() {
           onClose={closeConvert}
         />
       )}
+      <BotPanel
+        bot={bot}
+        estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
+      />
+      <section className="ops" aria-label="Bot configuration">
+        <OpsBlock
+          title="Settings"
+          summary={
+            settings.view
+              ? `${settings.view.settings.mode} · images: ${settings.view.settings.imageSource === "rules" ? "per rule" : settings.view.settings.imageSource}`
+              : ""
+          }
+        >
+          <SettingsPanel settings={settings} rules={rules.view} here={here} />
+        </OpsBlock>
+        <OpsBlock
+          title="Rules"
+          summary={
+            rules.view ? `${rules.view.rules.length} rules${rules.view.resolved.ok ? "" : " · file rejected"}` : ""
+          }
+        >
+          <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
+        </OpsBlock>
+        <OpsBlock title="Log" summary={here ? "live" : "last run"} onToggle={setLogOpen}>
+          <LogTail pid={here?.pid ?? null} open={logOpen} />
+        </OpsBlock>
+        <OpsBlock title="How a coin is made" summary="">
+          <HowItWorks settings={settings.view} rules={rules.view} here={here} />
+        </OpsBlock>
+      </section>
       {loading && !data ? (
         <SkeletonCards />
       ) : data && data.tokens.length === 0 ? (

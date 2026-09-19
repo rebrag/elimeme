@@ -200,4 +200,205 @@ export interface ApiError {
   code?: string;
   claim?: ClaimRecord;
   swap?: SwapRecord;
+  /** Last lines of the bot log when a start failed. */
+  logTail?: string[];
+}
+
+// ---- Bot control: settings, instance registry, rules editing ----
+
+/**
+ * What the bot does with a matching tweet. "live" only sends transactions when the process was started with
+ * LIVE=true; "dry-run" runs the whole pipeline but never sends; "paused" ignores matches altogether.
+ */
+export type BotMode = "live" | "dry-run" | "paused";
+/** Global image policy: "rules" keeps each rule's own `image` mode, anything else overrides every rule. */
+export type ImageSource = "rules" | "reuse" | "cached" | "generate" | "tweet";
+/** What happens when the gmgn.ai search finds no proven coin: skip the launch, or fall through to the rule's fallbacks. */
+export type ReuseMissPolicy = "skip" | "fallback";
+
+/** The editable part of settings.json; env values seed it when the file is missing. */
+export interface SettingsSeeds {
+  mode: BotMode;
+  imageSource: ImageSource;
+  reuseMissPolicy: ReuseMissPolicy;
+  /** Minimum all-time-high market cap (USD) an existing gmgn coin needs before its logo is copied. */
+  reuseMinAthMcap: number;
+  reuseImageTimeoutMs: number;
+  liveImageTimeoutMs: number;
+  generateImageTimeoutMs: number;
+  claudeModel: string;
+  imageModel: string;
+}
+
+export interface Settings extends SettingsSeeds {
+  version: 1;
+  /** Bumped on every write; the bot reports the revision it applied, the dashboard refuses stale writes. */
+  revision: number;
+  updatedAt: string | null;
+}
+
+/** Which build a process runs; every field but packageVersion is null when git is unavailable. */
+export interface VersionInfo {
+  sha: string | null;
+  shortSha: string | null;
+  /** null on a detached HEAD, which is what Claude Code worktrees check out. */
+  branch: string | null;
+  dirty: boolean | null;
+  /** Directory name of the linked git worktree, null in the main checkout. */
+  worktree: string | null;
+  packageVersion: string;
+}
+
+export interface CheckResult {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export type InstancePhase = "starting" | "running" | "stopping";
+
+/** One running bot, as it describes itself in the machine-wide registry every second. */
+export interface InstanceRecord {
+  version: 1;
+  instanceId: string;
+  /** Set by the dashboard that spawned it, so a start can be matched to its process. */
+  launchId: string | null;
+  pid: number;
+  startedAt: string;
+  heartbeatAt: string;
+  phase: InstancePhase;
+  cwd: string;
+  stateDir: string;
+  rulesFile: string;
+  cacheDir: string;
+  logFile: string | null;
+  wallet: string;
+  /** LIVE from the environment: whether this process may ever send a transaction. */
+  envLive: boolean;
+  /** Requested mode from settings.json and the mode actually in force (live needs envLive plus passing checks). */
+  mode: BotMode;
+  effectiveMode: BotMode;
+  imageSource: ImageSource;
+  reuseMissPolicy: ReuseMissPolicy;
+  settings: {
+    revision: number;
+    appliedAt: string | null;
+    /** The last settings.json could not be read; the previous settings stay in force. */
+    error: string | null;
+    /** Why the bot stayed in dry-run after live was requested. */
+    liveRefused: string | null;
+  };
+  rules: {
+    file: string;
+    mtimeMs: number | null;
+    count: number;
+    valid: boolean;
+    error: string | null;
+    loadedAt: string | null;
+  };
+  feed: {
+    connected: boolean;
+    connectedAt: string | null;
+    lastEventAt: string | null;
+    lastTweetAt: string | null;
+  };
+  inFlight: number;
+  checks: CheckResult[];
+  lastError: { at: string; message: string } | null;
+  build: VersionInfo;
+}
+
+export interface InstanceView extends InstanceRecord {
+  /** Heartbeat older than the staleness threshold while the pid is still alive: hung, or pid reuse. */
+  stale: boolean;
+  /** Runs on the same state directory as the dashboard serving this view. */
+  here: boolean;
+}
+
+export interface DashboardIdentity {
+  pid: number;
+  startedAt: string;
+  cwd: string;
+  stateDir: string;
+  rulesFile: string;
+  cacheDir: string;
+  home: string;
+  envLive: boolean;
+  build: VersionInfo;
+}
+
+export interface BotWarning {
+  code: "cwd" | "rules" | "build" | "stale" | "starting" | "live-conflict" | "lock";
+  message: string;
+}
+
+export interface BotOverview {
+  dashboard: DashboardIdentity;
+  instances: InstanceView[];
+  /** The instance on this dashboard's state directory, if any. */
+  here: InstanceView | null;
+  warnings: BotWarning[];
+  generatedAt: string;
+}
+
+export interface SettingsView {
+  settings: Settings;
+  file: string;
+  exists: boolean;
+  env: { live: boolean; canGenerate: boolean };
+  /** What the running bot on this state directory has applied, or null when none runs. */
+  applied: (InstanceRecord["settings"] & { effectiveMode: BotMode }) | null;
+}
+
+/** A rule as written in rules.yaml (before pair resolution and defaults), for the editor. */
+export interface RawRule {
+  type: "account" | "keyword";
+  handle?: string;
+  pattern?: string;
+  handles?: string[];
+  id?: string;
+  pair: string;
+  keyword?: string;
+  fallbackImage?: string;
+  cooldownMinutes?: number;
+  ruleCooldownMinutes?: number;
+  includeReplies?: boolean;
+  includeRetweets?: boolean;
+  includeQuotes?: boolean;
+  description?: string;
+  requireImage?: boolean;
+  minWords?: number;
+  requireMeme?: boolean;
+  image?: "cached" | "generate" | "tweet" | "reuse";
+}
+
+export interface RawRulesDefaults {
+  cooldownMinutes?: number;
+  ruleCooldownMinutes?: number;
+  includeReplies?: boolean;
+  includeRetweets?: boolean;
+  includeQuotes?: boolean;
+  description?: string;
+  maxPerHour?: number;
+  maxPerDay?: number;
+}
+
+export interface RulesView {
+  file: string;
+  /** Hash of the file text; a save must present the etag it loaded, or it is refused. */
+  etag: string;
+  mtimeMs: number;
+  raw: string;
+  defaults: RawRulesDefaults | null;
+  rules: RawRule[];
+  /** Whether the file as it stands loads; the bot keeps its previous rules when it does not. */
+  resolved: { ok: true; ids: string[] } | { ok: false; error: string };
+  pairs: { symbol: string; name: string; available: boolean }[];
+}
+
+/** The editor's save payload: the whole rule list in priority order; `index` is the rule's position in the loaded file, null for a new one. */
+export interface RulesEdit {
+  etag: string;
+  defaults: RawRulesDefaults | null;
+  rules: (RawRule & { index: number | null })[];
 }

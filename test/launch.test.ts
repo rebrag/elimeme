@@ -1,6 +1,6 @@
 import pino from "pino";
 import { describe, expect, it } from "vitest";
-import { Launcher, LaunchSkipped, type LaunchDeps } from "../src/long/launch.js";
+import { Launcher, LaunchSkipped, type LaunchDeps, type LaunchSettings } from "../src/long/launch.js";
 import { NO_IMAGE, type CoinIdea, type CoinNamer, type ImageCheck } from "../src/brain/claude.js";
 import type { ImageBytes, ImageService } from "../src/brain/images.js";
 import { resolveRules } from "../src/config/rules.js";
@@ -91,6 +91,7 @@ function harness(opts: {
   parent?: ParentTweet;
   canGenerate?: boolean;
   reuseMiss?: boolean;
+  settings?: Partial<LaunchSettings>;
 }): Harness {
   const calls: string[] = [];
   const namedTweets: TweetEvent[] = [];
@@ -155,9 +156,14 @@ function harness(opts: {
       },
     },
     log: pino({ level: "silent" }),
-    live: false,
-    liveImageTimeoutMs: 1000,
-    generateImageTimeoutMs: 1000,
+    settings: () => ({
+      live: false,
+      imageSource: "rules",
+      reuseMissPolicy: "fallback",
+      liveImageTimeoutMs: 1000,
+      generateImageTimeoutMs: 1000,
+      ...opts.settings,
+    }),
   };
   return { launcher: new Launcher(deps), calls, namedTweets };
 }
@@ -245,6 +251,57 @@ describe("Launcher image policy", () => {
     const t = tweet({ authorHandle: "nvidia", mediaUrls: ["https://pbs.twimg.com/media/dog.jpg"] });
     const r = await h.launcher.launch(t, nvidia);
     expect(r.imageSource).toBe("reused");
+    expect(r.imageMode).toBe("reuse");
     expect(h.calls).toEqual(["download:https://pbs.twimg.com/media/dog.jpg", "coinIdea", "reuse:1:Out Of This World"]);
+  });
+});
+
+describe("Launcher global image override", () => {
+  it("sends every rule to the gmgn search when the override is reuse, even a generate rule with a picture", async () => {
+    const h = harness({ settings: { imageSource: "reuse" } });
+    const t = tweet({ authorHandle: "elonmusk", id: "5", mediaUrls: ["https://pbs.twimg.com/media/face.jpg"] });
+    const r = await h.launcher.launch(t, elon);
+    expect(r.imageMode).toBe("reuse");
+    expect(r.imageSource).toBe("reused");
+    // The keyword hint is back on, since the idea no longer steers a drawing.
+    expect(h.calls).toEqual(["download:https://pbs.twimg.com/media/face.jpg", "coinIdea", "reuse:5:Out Of This World"]);
+    expect(h.calls.some((c) => c.startsWith("remix:") || c.startsWith("fresh:"))).toBe(false);
+  });
+
+  it("skips the launch on a gmgn miss under the skip policy, before any upload", async () => {
+    const h = harness({ reuseMiss: true, settings: { imageSource: "reuse", reuseMissPolicy: "skip" } });
+    await expect(h.launcher.launch(tweet({ authorHandle: "tesla" }), tesla)).rejects.toBeInstanceOf(LaunchSkipped);
+    await expect(h.launcher.launch(tweet({ authorHandle: "tesla" }), tesla)).rejects.toThrow(/no proven gmgn/);
+    expect(h.calls.filter((c) => c.startsWith("cached:") || c.startsWith("generate:"))).toEqual([]);
+  });
+
+  it("falls through to the cached keyword picture on a miss under the fallback policy", async () => {
+    const h = harness({ reuseMiss: true, settings: { imageSource: "reuse", reuseMissPolicy: "fallback" } });
+    const r = await h.launcher.launch(tweet({ authorHandle: "tesla" }), tesla);
+    expect(r.imageSource).toBe("cached");
+    expect(h.calls).toEqual(["coinIdea", "reuse:1:Out Of This World", "cached:cybertruck"]);
+  });
+
+  it("keeps each rule's own mode when the override is rules, and honours the live flag per launch", async () => {
+    let live = false;
+    const h = harness({ settings: { imageSource: "rules" } });
+    const deps = (h.launcher as unknown as { d: LaunchDeps }).d;
+    const base = deps.settings;
+    deps.settings = () => ({ ...base(), live });
+    const first = await h.launcher.launch(tweet({ authorHandle: "tesla" }), tesla);
+    expect(first.dryRun).toBe(true);
+    expect(first.imageMode).toBe("cached");
+    live = true;
+    // With live granted the launcher would broadcast; the harness has no wallet client, so the send must be what fails.
+    await expect(h.launcher.launch(tweet({ authorHandle: "tesla", id: "2" }), tesla)).rejects.toThrow();
+  });
+
+  it("applies cached as an override to a generate rule, with the animal shortcut", async () => {
+    const h = harness({ check: { isAnimal: true, animal: "cat", isMeme: false }, settings: { imageSource: "cached" } });
+    const t = tweet({ authorHandle: "elonmusk", id: "8", mediaUrls: ["https://pbs.twimg.com/media/cat.jpg"] });
+    const r = await h.launcher.launch(t, elon);
+    expect(r.imageMode).toBe("cached");
+    expect(r.imageSource).toBe("tweet");
+    expect(h.calls).toContain("inspect:tweet.jpg");
   });
 });

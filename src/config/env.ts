@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import type { Hex } from "viem";
 import { resolveDashboardPorts, type DashboardPorts } from "./ports.js";
@@ -64,6 +66,25 @@ const EnvSchema = z.object({
     .pipe(z.number().int().positive()),
   /** Built React app served by the dashboard server; relative to the working directory like STATE_DIR. */
   DASHBOARD_STATIC_DIR: z.string().default("web/dist"),
+  /**
+   * Seeds for STATE_DIR/settings.json when it does not exist yet (the file wins afterwards): the global image
+   * policy and what to do when the gmgn.ai search comes up empty. The defaults are the "logos from gmgn only"
+   * experiment; set IMAGE_SOURCE=rules to seed the per-rule behaviour instead.
+   */
+  IMAGE_SOURCE: z.enum(["rules", "reuse", "cached", "generate", "tweet"]).default("reuse"),
+  REUSE_MISS_POLICY: z.enum(["skip", "fallback"]).default("skip"),
+  /** Machine-wide home for the bot instance registry and the live-wallet lock, shared by every checkout. */
+  ELIMEME_HOME: z.string().default(join(homedir(), ".elimeme")),
+  /** Set by the dashboard on the bot it spawns, so the start can be matched to the process that appears. */
+  ELIMEME_LAUNCH_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+  /** Where the dashboard pointed the bot's stdout/stderr, reported back so the log can be tailed. */
+  ELIMEME_LOG_FILE: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
 });
 
 export type Env = z.infer<typeof EnvSchema> & {

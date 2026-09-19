@@ -68,7 +68,10 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  app.log.info({ rule: match.rule.id, pair: match.rule.pair.symbol, live: app.env.LIVE }, "matched; running pipeline");
+  app.log.info(
+    { rule: match.rule.id, pair: match.rule.pair.symbol, mode: app.effectiveMode() },
+    "matched; running pipeline",
+  );
   const startedAt = new Date();
   const record = (over: {
     name: string;
@@ -104,7 +107,7 @@ async function main(): Promise<void> {
     record({
       name: "",
       ticker: "",
-      dryRun: !app.env.LIVE,
+      dryRun: app.effectiveMode() !== "live",
       txHash: null,
       tokenAddress: null,
       error: (err as Error).message,

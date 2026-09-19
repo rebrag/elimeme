@@ -30,7 +30,7 @@ describe("Guard", () => {
   it("applies per-handle, per-rule, and global caps", async () => {
     const store = new StateStore(mkdtempSync(join(tmpdir(), "elimeme-")));
     await store.load();
-    const guard = new Guard({ live: true, cooldownMinutes: 10, ruleCooldownMinutes: 30, maxPerHour: 2 }, store);
+    const guard = new Guard({ cooldownMinutes: 10, ruleCooldownMinutes: 30, maxPerHour: 2 }, store);
 
     expect(guard.check({ handle: "reuters", ruleId: "mention-trump" }).ok).toBe(true);
     store.recordLaunch(record({ handle: "reuters", ruleId: "mention-trump" }));
@@ -51,12 +51,27 @@ describe("Guard", () => {
   it("ignores failed and dry-run launches for caps but not for cooldowns", async () => {
     const store = new StateStore(mkdtempSync(join(tmpdir(), "elimeme-")));
     await store.load();
-    const guard = new Guard({ live: true, cooldownMinutes: 10, ruleCooldownMinutes: 30, maxPerHour: 1 }, store);
+    const guard = new Guard({ cooldownMinutes: 10, ruleCooldownMinutes: 30, maxPerHour: 1 }, store);
     store.recordLaunch(record({ handle: "a", ruleId: "r1", error: "boom" }));
     store.recordLaunch(record({ handle: "b", ruleId: "r2", dryRun: true, txHash: null }));
     expect(guard.check({ handle: "a", ruleId: "r1" }).ok).toBe(true);
     expect(guard.check({ handle: "b", ruleId: "r2" }).ok).toBe(false);
     expect(guard.check({ handle: "c", ruleId: "r3" }).ok).toBe(true);
+    await store.flush();
+  });
+
+  it("re-reads a config thunk on every check, so reloaded rule defaults apply at once", async () => {
+    const store = new StateStore(mkdtempSync(join(tmpdir(), "elimeme-")));
+    await store.load();
+    let maxPerHour = 1;
+    const guard = new Guard(() => ({ cooldownMinutes: 0, ruleCooldownMinutes: 0, maxPerHour }), store);
+    store.recordLaunch(record({ handle: "a", ruleId: "r1" }));
+    expect(guard.check({ handle: "b", ruleId: "r2" })).toMatchObject({
+      ok: false,
+      reason: "global cap: 1/hour reached",
+    });
+    maxPerHour = 5;
+    expect(guard.check({ handle: "b", ruleId: "r2" }).ok).toBe(true);
     await store.flush();
   });
 });
