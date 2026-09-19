@@ -108,12 +108,13 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
       return { ...d, rules: next };
     });
   const remove = (key: string) => setDraft((d) => ({ ...d, rules: d.rules.filter((r) => r.key !== key) }));
+  // A new rule goes to the top, next to the button that made it and first in priority until it is moved.
   const add = () => {
     const key = `new-${added}`;
     setAdded((n) => n + 1);
     setDraft((d) => ({
       ...d,
-      rules: [...d.rules, { key, index: null, type: "account", handle: "", pair: view.pairs[0]?.symbol ?? "" }],
+      rules: [{ key, index: null, type: "account", handle: "", pair: view.pairs[0]?.symbol ?? "" }, ...d.rules],
     }));
     setExpanded((s) => new Set(s).add(key));
   };

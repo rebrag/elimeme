@@ -3,6 +3,7 @@ import type { BotMode, InstanceView } from "../../../src/dashboard/types.js";
 import type { BotAction, BotState } from "../hooks/useBot.js";
 import { useNow } from "../hooks/useNow.js";
 import { describeBuild, formatDuration, timeAgo } from "../lib/format.js";
+import { FeedList } from "./FeedList.js";
 import { AlertIcon, CloseIcon, RefreshIcon } from "./Icons.js";
 
 type RunState = "running" | "starting" | "stopping" | "stopped" | "stale";
@@ -230,24 +231,6 @@ export function BotPanel({ bot, estimate }: Props) {
             {here && (
               <>
                 <div className="fact">
-                  <dt>Feed</dt>
-                  <dd>
-                    <span className="fact__line">
-                      {here.feed.connected ? (
-                        <span className="fact__ok">connected</span>
-                      ) : (
-                        <span className="fact__bad">disconnected</span>
-                      )}
-                      {here.feed.lastTweetAt
-                        ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}`
-                        : " · no tweets yet"}
-                      {here.inFlight > 0
-                        ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight`
-                        : ""}
-                    </span>
-                  </dd>
-                </div>
-                <div className="fact">
                   <dt>Mode</dt>
                   <dd>
                     <span className="fact__line">
@@ -312,6 +295,32 @@ export function BotPanel({ bot, estimate }: Props) {
                         </span>
                       ))
                     )}
+                  </dd>
+                </div>
+                <div className="fact fact--wide bot__feed">
+                  <dt>Feed</dt>
+                  <dd>
+                    <span className="fact__line">
+                      {here.feed.connected ? (
+                        <span className="fact__ok">connected</span>
+                      ) : (
+                        <span className="fact__bad">disconnected</span>
+                      )}
+                      {here.feed.lastTweetAt
+                        ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}`
+                        : " · no tweets yet"}
+                      {here.inFlight > 0
+                        ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight`
+                        : ""}
+                      {here.recentTweets.length > 0 ? (
+                        <span className="muted">
+                          {" "}
+                          · last {here.recentTweets.length} tweet{here.recentTweets.length === 1 ? "" : "s"}, hover one
+                          for the post
+                        </span>
+                      ) : null}
+                    </span>
+                    <FeedList tweets={here.recentTweets} now={now} />
                   </dd>
                 </div>
                 {here.lastError && (

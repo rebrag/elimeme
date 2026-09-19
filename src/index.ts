@@ -250,7 +250,7 @@ async function main(): Promise<void> {
   async function handle(tweet: TweetEvent): Promise<void> {
     if (app.store.hasSeen(tweet.id)) return;
     app.store.markSeen(tweet.id);
-    status.tweetSeen();
+    status.tweetSeen(tweet);
     const match = matchTweet(tweet, app.rules.rules);
     if (!match) {
       log.debug({ id: tweet.id, handle: tweet.authorHandle }, "no rule matched");
@@ -259,6 +259,7 @@ async function main(): Promise<void> {
     const { rule } = match;
     const mode = app.effectiveMode();
     if (mode === "paused") {
+      status.tweetOutcome(tweet.id, "paused", { rule: rule.id });
       log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, "paused: not launching");
       return;
     }
@@ -269,10 +270,12 @@ async function main(): Promise<void> {
       ruleCooldownMinutes: rule.ruleCooldownMinutes,
     });
     if (!verdict.ok) {
+      status.tweetOutcome(tweet.id, "skipped", { rule: rule.id, detail: verdict.reason });
       log.warn({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${verdict.reason}`);
       return;
     }
     status.launchStarted();
+    status.tweetOutcome(tweet.id, "launching", { rule: rule.id });
     const startedAt = new Date();
     log.info(
       {
@@ -288,6 +291,9 @@ async function main(): Promise<void> {
     try {
       const result = await app.launcher.launch(tweet, rule);
       const finishedAt = new Date();
+      status.tweetOutcome(tweet.id, "launched", {
+        detail: `${result.name} ($${result.ticker})${result.dryRun ? " (dry run)" : ""}`,
+      });
       app.store.recordLaunch({
         tweetId: tweet.id,
         tweetUrl: tweet.url,
@@ -310,12 +316,14 @@ async function main(): Promise<void> {
       );
     } catch (err) {
       if (err instanceof LaunchSkipped) {
+        status.tweetOutcome(tweet.id, "skipped", { detail: err.reason });
         log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${err.reason}`);
         return;
       }
       const finishedAt = new Date();
       const message = (err as Error).message;
       status.failed(message);
+      status.tweetOutcome(tweet.id, "failed", { detail: message });
       log.error({ err: message, id: tweet.id, rule: rule.id }, "launch failed");
       app.store.recordLaunch({
         tweetId: tweet.id,

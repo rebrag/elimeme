@@ -26,6 +26,7 @@ export function record(over: Partial<InstanceRecord>): InstanceRecord {
     rules: { file: "C:/repo/rules.yaml", mtimeMs: null, count: 0, valid: true, error: null, loadedAt: null },
     feed: { connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null },
     inFlight: 0,
+    recentTweets: [],
     checks: [],
     lastError: null,
     build: { sha: null, shortSha: null, branch: null, dirty: null, worktree: null, packageVersion: "0.1.0" },

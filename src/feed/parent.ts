@@ -42,6 +42,13 @@ function photoUrls(obj: Rec): string[] {
   return [...out];
 }
 
+/** A date the payload carries, normalized to ISO; undefined when absent or unparseable. */
+function isoDate(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
 /** Parses a tweet-result payload. Tombstones (deleted or protected posts) have no id and yield undefined. */
 export function parseSyndicationTweet(json: unknown): ParentTweet | undefined {
   if (!isRec(json)) return undefined;
@@ -55,6 +62,8 @@ export function parseSyndicationTweet(json: unknown): ParentTweet | undefined {
     url: `https://x.com/${authorHandle}/status/${id}`,
     authorHandle,
     authorName: (isRec(user) ? str(user["name"]) : undefined) ?? handle,
+    avatarUrl: isRec(user) ? str(user["profile_image_url_https"]) : undefined,
+    createdAt: isoDate(json["created_at"]),
     text: str(json["text"]) ?? "",
     mediaUrls: photoUrls(json),
   };

@@ -64,6 +64,13 @@ function j7Media(obj: Rec): string[] {
   return [...new Set(out)];
 }
 
+const AVATAR_KEYS = ["avatar", "profile_image_url_https", "profile_image_url", "avatarUrl"];
+
+function avatarOf(author: Rec | undefined): string | undefined {
+  const url = author ? pickStr(author, AVATAR_KEYS) : undefined;
+  return url && isImageUrl(url) ? url : undefined;
+}
+
 function j7Kind(obj: Rec): TweetKind {
   const type = str(obj["type"])?.toUpperCase();
   if (type === "EXTERNAL") return "external";
@@ -94,6 +101,7 @@ function j7Parent(obj: Rec, kind: TweetKind): ParentTweet | undefined {
     url: pickStr(p, ["tweetUrl", "url"]) ?? `https://x.com/${authorHandle}/status/${id}`,
     authorHandle,
     authorName: pickStr(p, ["name"]) ?? (author ? pickStr(author, ["name"]) : undefined) ?? handle,
+    avatarUrl: avatarOf(author) ?? avatarOf(p),
     text: str(p["text"]) ?? "",
     mediaUrls: j7Media(p),
   };
@@ -114,6 +122,7 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     url,
     authorHandle: cleanHandle,
     authorName: pickStr(author, ["name"]) ?? handle,
+    avatarUrl: avatarOf(author),
     text,
     mediaUrls: j7Media(obj),
     kind,
@@ -211,6 +220,7 @@ function normalizeGeneric(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     url: pickStr(obj, ["tweetUrl", "tweet_url", "url", "link"]) ?? `https://x.com/${cleanHandle}/status/${id}`,
     authorHandle: cleanHandle,
     authorName,
+    avatarUrl: avatarOf(userRec) ?? avatarOf(obj),
     text,
     mediaUrls: collectMediaGeneric(obj),
     kind: inferKindGeneric(obj, text),

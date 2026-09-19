@@ -67,6 +67,30 @@ describe("instance registry", () => {
     expect(read?.phase).toBe("running");
     expect(read?.build.packageVersion).toBe("0.0.0");
     expect(read?.feed.connected).toBe(false);
+    expect(read?.recentTweets).toEqual([]);
+  });
+
+  it("carries recent tweets through, filling in what an older record lacks", async () => {
+    const at = new Date().toISOString();
+    await writeFile(
+      instanceFile(dir, 11),
+      JSON.stringify({
+        pid: 11,
+        startedAt: at,
+        heartbeatAt: at,
+        cwd: "x",
+        stateDir: "y",
+        recentTweets: [
+          { id: "1", url: "https://x.com/a/status/1", createdAt: at, receivedAt: at, outcome: "launched" },
+          { id: "2", url: "https://x.com/a/status/2", createdAt: at, receivedAt: at, outcome: "not-a-thing" },
+        ],
+      }),
+      "utf8",
+    );
+    const read = await readInstance(dir, 11);
+    expect(read?.recentTweets).toHaveLength(2);
+    expect(read?.recentTweets[0]).toMatchObject({ id: "1", outcome: "launched", kind: "original", parent: null });
+    expect(read?.recentTweets[1]?.outcome).toBe("unmatched");
   });
 
   it("round-trips the control file and clears it with the instance", async () => {

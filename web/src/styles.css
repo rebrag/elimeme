@@ -267,46 +267,111 @@ button {
   transform: scaleY(-1);
 }
 
-/* Tweet preview */
-
-.tooltip-anchor {
-  position: relative;
-  display: inline-flex;
-}
+/* Tweet preview: a card, and the hover popover that carries it */
 
 .tweet-tip {
-  position: absolute;
+  position: fixed;
+  top: 0;
   left: 0;
-  bottom: calc(100% + 8px);
-  z-index: 20;
-  width: min(320px, 80vw);
-  padding: 12px 14px;
-  border-radius: 10px;
+  z-index: 40;
+  width: min(360px, calc(100vw - 16px));
+  visibility: hidden;
+  border-radius: 12px;
   background: #1b2431;
   border: 1px solid var(--border-strong);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  animation: tip-in 120ms ease 110ms both;
   cursor: default;
 }
 
-.tweet-tip__head {
+/* Placed (and so sized) by the component; until then it stays invisible where it was measured. */
+.tweet-tip[data-place] {
+  visibility: visible;
+  animation: tip-in 120ms ease 110ms both;
+}
+
+.tweet-tip[data-place="below"] {
+  animation-name: tip-in-down;
+}
+
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar--sm {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+
+.tweet-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.tweet-card__head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  font-size: 12.5px;
+  gap: 10px;
 }
 
-.tweet-tip__author {
+.tweet-card__who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.tweet-card__author {
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.tweet-tip__handle {
+.tweet-card__handle {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tweet-card__x {
+  flex: none;
   color: var(--muted);
 }
 
-.tweet-tip__text {
-  font-size: 13px;
+.tweet-card__context {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: -2px;
+}
+
+.tweet-card__text {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -314,35 +379,140 @@ button {
   overflow: hidden;
 }
 
-.tweet-tip__text--muted {
+.tweet-card__text--muted {
   color: var(--muted);
 }
 
-.tweet-tip__image {
-  display: block;
-  width: 100%;
-  max-height: 180px;
-  object-fit: cover;
+.tweet-card__media {
+  display: grid;
+  gap: 3px;
+  overflow: hidden;
   border-radius: 8px;
-  margin-top: 8px;
   border: 1px solid var(--border);
 }
 
-.tweet-tip__url {
+.tweet-card__media img {
   display: block;
-  margin-top: 8px;
-  font-family: var(--mono);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.tweet-card__media--1 img {
+  max-height: 200px;
+}
+
+.tweet-card__media--2,
+.tweet-card__media--3,
+.tweet-card__media--4 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.tweet-card__media--2 img,
+.tweet-card__media--3 img,
+.tweet-card__media--4 img {
+  aspect-ratio: 4 / 3;
+  max-height: 120px;
+}
+
+.tweet-card__media--3 img:first-child {
+  grid-row: span 2;
+  aspect-ratio: auto;
+  max-height: none;
+}
+
+.tweet-card__quote {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.tweet-card__quote-who {
+  font-weight: 600;
+}
+
+.tweet-card__quote-text {
+  overflow-wrap: anywhere;
+  max-height: 80px;
+  overflow: hidden;
+  color: var(--muted);
+}
+
+.tweet-card__verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tweet-card__verdict--launched {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+}
+
+.tweet-card__verdict--launching,
+.tweet-card__verdict--paused {
+  color: var(--warn);
+  background: var(--warn-dim);
+}
+
+.tweet-card__verdict--failed {
+  color: var(--down);
+  background: var(--down-dim);
+}
+
+.tweet-card__receipt {
+  color: var(--faint);
+}
+
+.tweet-card__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
   font-size: 11px;
   color: var(--faint);
+}
+
+.tweet-card__url {
+  min-width: 0;
+  font-family: var(--mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tweet-card__time {
+  flex: none;
 }
 
 @keyframes tip-in {
   from {
     opacity: 0;
     transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tip-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -1444,6 +1614,184 @@ button {
 
 .fact__bad {
   color: var(--down);
+}
+
+/* Feed: the tweets the bot picked up, newest first */
+
+.bot__feed dd {
+  gap: 8px;
+}
+
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.feed__empty {
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  font-size: 12.5px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.feed__row {
+  border-bottom: 1px solid var(--border);
+}
+
+.feed__row:last-child {
+  border-bottom: none;
+}
+
+.feed__link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 12px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 12.5px;
+  line-height: 1.3;
+  transition: background-color 120ms ease;
+}
+
+.feed__link:hover,
+.feed__link:focus-visible {
+  background: var(--surface);
+  outline: none;
+}
+
+.feed__who {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feed__author {
+  font-weight: 600;
+}
+
+.feed__handle {
+  color: var(--muted);
+}
+
+.feed__kind {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.feed__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.feed__media {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+
+.feed__outcome {
+  flex: none;
+  gap: 5px;
+  font-size: 11px;
+  padding: 1px 8px;
+}
+
+.feed__outcome--launched {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+  border-color: transparent;
+}
+
+.feed__outcome--launching,
+.feed__outcome--paused {
+  color: var(--warn);
+  background: var(--warn-dim);
+  border-color: transparent;
+}
+
+.feed__outcome--failed {
+  color: var(--down);
+  background: var(--down-dim);
+  border-color: transparent;
+}
+
+.feed__outcome .spinner {
+  width: 9px;
+  height: 9px;
+  border-width: 1.5px;
+  border-color: rgba(245, 185, 66, 0.3);
+  border-top-color: var(--warn);
+}
+
+.feed__age {
+  flex: none;
+  min-width: 56px;
+  text-align: right;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.feed__break {
+  display: none;
+}
+
+/* Narrow screens: author and age on the first line, the text and outcome on a second. */
+@media (max-width: 640px) {
+  .feed__link {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .feed__who {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .feed__age {
+    margin-left: auto;
+    min-width: 0;
+  }
+
+  .feed__break {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+    order: 1;
+  }
+
+  .feed__text {
+    order: 2;
+    padding-left: 28px;
+  }
+
+  .feed__media,
+  .feed__outcome {
+    order: 3;
+  }
 }
 
 .bot__others h3 {

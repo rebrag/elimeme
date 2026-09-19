@@ -8,6 +8,10 @@ export interface ParentTweet {
   /** Handle without the @. Lower-cased. */
   authorHandle: string;
   authorName: string;
+  /** Profile picture, when the source carried one. */
+  avatarUrl?: string | undefined;
+  /** When it was posted (ISO), when the source said. */
+  createdAt?: string | undefined;
   /** Empty until hydrated: the j7tracker payload only carries the parent's id and author. */
   text: string;
   mediaUrls: string[];
@@ -20,6 +24,8 @@ export interface TweetEvent {
   /** Handle without the @. Lower-cased. */
   authorHandle: string;
   authorName: string;
+  /** Profile picture, when the feed carried one. */
+  avatarUrl?: string | undefined;
   text: string;
   mediaUrls: string[];
   kind: TweetKind;

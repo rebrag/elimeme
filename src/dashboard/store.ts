@@ -74,6 +74,8 @@ const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
   text: z.string(),
   authorName: z.string(),
   authorHandle: z.string(),
+  avatarUrl: z.string().nullable().default(null),
+  createdAt: z.string().nullable().default(null),
   mediaUrls: z.array(z.string()),
   fetchedAt: z.string(),
 });
