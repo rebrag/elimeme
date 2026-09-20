@@ -215,7 +215,7 @@ export function App() {
         </div>
 
         <Panel title="Rules" hint={rulesHint} hidden={effective !== "rules"} fill>
-          <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
+          <RulesEditor rules={rules} settings={settings.view?.settings ?? null} here={here} />
         </Panel>
 
         {effective === "log" && (

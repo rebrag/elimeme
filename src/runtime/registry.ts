@@ -123,9 +123,10 @@ export const InstanceRecordSchema = z
         connectedAt: nullableString,
         lastEventAt: nullableString,
         lastTweetAt: nullableString,
+        handles: z.array(z.string()).catch([]),
       })
       .loose()
-      .default({ connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null }),
+      .default({ connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null, handles: [] }),
     inFlight: z.number().int().default(0),
     /** A list a newer build wrote in a shape this one cannot read is dropped, never the whole record. */
     recentTweets: z.array(FeedTweetSchema).catch([]),

@@ -1,8 +1,15 @@
 import { useState } from "react";
 import { formatCost, imageModeCost, visionCost } from "../../../src/config/pricing.js";
 import { RULE_DEFAULTS } from "../../../src/config/rules-defaults.js";
-import type { RawRule, RawRulesDefaults, RulesView, SettingsSeeds } from "../../../src/dashboard/types.js";
+import type {
+  InstanceView,
+  RawRule,
+  RawRulesDefaults,
+  RulesView,
+  SettingsSeeds,
+} from "../../../src/dashboard/types.js";
 import type { RulesState } from "../hooks/useRules.js";
+import { feedHandles, ruleHandles, unseenOnFeed } from "../lib/feed.js";
 import { timeAgo } from "../lib/format.js";
 import { CreditsChip } from "./CreditsChip.js";
 import { AlertIcon, SearchIcon } from "./Icons.js";
@@ -68,6 +75,8 @@ interface Props {
   rules: RulesState;
   /** The settings in force: the global image override, the miss policy and the models that set the prices. */
   settings: SettingsSeeds | null;
+  /** The bot on this state directory, whose feed says which accounts j7tracker carries; null when none runs. */
+  here: InstanceView | null;
 }
 
 /** The credit cost of a rule's own image mode, given the settings' models and miss policy. */
@@ -84,6 +93,18 @@ export function ruleMatches(rule: RawRule, query: string): boolean {
     .filter((v): v is string => typeof v === "string" && v !== "")
     .map((v) => v.toLowerCase());
   return haystack.some((v) => v.includes(q));
+}
+
+/** Why a rule shows "not seen in feed": what the bot has and has not received, and what to do about it. */
+function unseenTitle(rule: RawRule, here: InstanceView): string {
+  const who = ruleHandles(rule)
+    .map((h) => `@${h}`)
+    .join(", ");
+  return (
+    `j7tracker has not delivered a post from ${who} since the bot started ${timeAgo(here.startedAt)}, so this rule ` +
+    "cannot fire yet. If the account is not in the watched accounts in the j7tracker UI, add it there: the feed " +
+    "only carries the accounts j7tracker watches."
+  );
 }
 
 /**
@@ -103,23 +124,36 @@ function effectiveCooldowns(rule: RawRule, defaults: RawRulesDefaults | null) {
   };
 }
 
-export function RulesEditor({ rules, settings }: Props) {
+export function RulesEditor({ rules, settings, here }: Props) {
   const view = rules.view;
   // The search outlives a save, which re-keys the form below.
   const [query, setQuery] = useState("");
   if (!view) return <p className="muted">{rules.error ?? "Loading rules…"}</p>;
   // Keyed on the etag: a save or a reload after a conflict starts the editor over from the file.
-  return <RulesForm key={view.etag} view={view} rules={rules} settings={settings} query={query} onQuery={setQuery} />;
+  return (
+    <RulesForm
+      key={view.etag}
+      view={view}
+      rules={rules}
+      settings={settings}
+      here={here}
+      query={query}
+      onQuery={setQuery}
+    />
+  );
 }
 
 function RulesForm({
   view,
   rules,
   settings,
+  here,
   query,
   onQuery,
 }: Props & { view: RulesView; query: string; onQuery: (query: string) => void }) {
   const imageSource = settings?.imageSource ?? null;
+  // Which accounts the feed has carried since the bot started; null while no connected bot can say.
+  const seen = feedHandles(here);
   const vision = settings ? visionCost(settings.claudeModel) : null;
   const [draft, setDraft] = useState<Draft>(() => draftOf(view));
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -378,6 +412,11 @@ function RulesForm({
                         </>
                       )}
                     </span>
+                    {here && unseenOnFeed(r, seen) && (
+                      <span className="chip chip--unseen" title={unseenTitle(r, here)}>
+                        not seen in feed
+                      </span>
+                    )}
                     <span className="badge badge--pair">{r.pair || "?"}</span>
                     <span className="rule__keyword muted" title={r.keyword}>
                       {r.keyword ?? ""}

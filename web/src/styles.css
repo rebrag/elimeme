@@ -2429,6 +2429,13 @@ body {
   opacity: 0.6;
 }
 
+/* The feed has not carried this rule's account since the bot started: dashed, like a slot waiting to be filled. */
+.chip--unseen {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--faint);
+}
+
 /* Log */
 
 .logtail {
