@@ -3,7 +3,8 @@ import { ChainIcon, LongIcon, XIcon } from "./Icons.js";
 import { TweetTooltip } from "./TweetTooltip.js";
 
 interface Props {
-  links: TokenView["links"];
+  /** A launched token has all four; a refused idea has only the tweet, since no token exists. */
+  links: { tweet: string; long?: string; explorer?: string; x?: string | null };
   /** Content of the trigger tweet for the hover preview; null shows an "unavailable" note instead. */
   tweet: TokenView["tweet"];
 }
@@ -19,24 +20,28 @@ export function TokenLinks({ links, tweet }: Props) {
           </a>
         )}
       </TweetTooltip>
-      <a
-        className="chip chip--link"
-        href={links.long}
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Token on long.xyz"
-      >
-        <LongIcon /> long.xyz
-      </a>
-      <a
-        className="chip chip--link"
-        href={links.explorer}
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Launch transaction on Blockscout"
-      >
-        <ChainIcon /> Explorer
-      </a>
+      {links.long && (
+        <a
+          className="chip chip--link"
+          href={links.long}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Token on long.xyz"
+        >
+          <LongIcon /> long.xyz
+        </a>
+      )}
+      {links.explorer && (
+        <a
+          className="chip chip--link"
+          href={links.explorer}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Launch transaction on Blockscout"
+        >
+          <ChainIcon /> Explorer
+        </a>
+      )}
       {links.x && (
         <a
           className="chip chip--link"

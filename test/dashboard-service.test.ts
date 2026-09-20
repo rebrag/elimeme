@@ -84,6 +84,25 @@ describe("PortfolioService", () => {
     state.recordLaunch(
       launch({ tweetId: "10", dryRun: true, txHash: null, tokenAddress: "0x0000000000000000000000000000000000000010" }),
     );
+    state.recordRefusal({
+      tweetId: "11",
+      tweetUrl: "https://x.com/roblox/status/11",
+      handle: "roblox",
+      text: "Our Q3 developer update is live",
+      ruleId: "account:roblox:RBLX",
+      pairSymbol: "RBLX",
+      name: "Quarterly Update",
+      ticker: "UPDATE",
+      alternates: ["DEVLOG"],
+      keyword: "spreadsheet",
+      imagePrompt: "a bored cat asleep on a spreadsheet",
+      verdict: { score: 2, joke: "a company announcement with no pun in it", threshold: 7, hook: "none" },
+      model: "claude-sonnet-5",
+      dryRun: false,
+      startedAt: "2026-09-13T03:00:00.000Z",
+      finishedAt: "2026-09-13T03:00:03.000Z",
+      elapsedMs: 3000,
+    });
     await state.flush();
 
     store = new DashboardStore(dir);
@@ -171,11 +190,45 @@ describe("PortfolioService", () => {
     expect(portfolio.summary.netUsd).toBeCloseTo(2.81 + 2.0044e-5 - 4e-13, 6);
   });
 
+  it("lists the judge's refusals with the pair's name, the verdict and the tweet", async () => {
+    const h = await harness();
+    const portfolio = await h.service.getPortfolio();
+    expect(portfolio.tokens.map((t) => t.ticker)).toEqual(["RIA"]);
+    expect(portfolio.tokens[0]?.verdict).toBeNull();
+    expect(portfolio.refused).toHaveLength(1);
+    expect(portfolio.refused[0]).toMatchObject({
+      id: "11:account:roblox:RBLX",
+      ticker: "UPDATE",
+      name: "Quarterly Update",
+      alternates: ["DEVLOG"],
+      pair: { symbol: "RBLX", name: "Roblox" },
+      launch: { handle: "roblox", rule: "account:roblox:RBLX", dryRun: false, elapsedMs: 3000 },
+      verdict: { score: 2, threshold: 7, hook: "none" },
+      model: "claude-sonnet-5",
+      links: { tweet: "https://x.com/roblox/status/11" },
+      tweet: { id: "11", text: "hello world" },
+    });
+  });
+
+  it("stands the judged text in for a refusal's tweet when X will not serve the post", async () => {
+    const h = await harness();
+    h.tweets.fetch.mockImplementation(() => Promise.resolve(undefined));
+    const portfolio = await h.service.getPortfolio(true);
+    expect(portfolio.tokens[0]?.tweet).toBeNull();
+    expect(portfolio.refused[0]?.tweet).toMatchObject({
+      id: "11",
+      authorHandle: "roblox",
+      text: "Our Q3 developer update is live",
+      mediaUrls: [],
+    });
+  });
+
   it("fetches tweets and receipts once and keeps them in the store", async () => {
     const h = await harness();
     await h.service.getPortfolio();
     await h.service.getPortfolio(true);
-    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
+    // One lookup for the launch's tweet and one for the refusal's.
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(2);
     expect(h.publicClient.getTransactionReceipt).toHaveBeenCalledTimes(1);
     expect(h.store.getTweet("2098954989926584345")?.text).toBe("hello world");
     expect(h.store.getReceipt(TX)?.gasWei).toBe("200");
@@ -191,6 +244,6 @@ describe("PortfolioService", () => {
     expect(first.tokens[0]?.errors.join()).toMatch(/cloudflare 403/);
     expect(first.summary.unclaimedUsd).toBe(0);
     await h.service.getPortfolio(true);
-    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(2);
   });
 });

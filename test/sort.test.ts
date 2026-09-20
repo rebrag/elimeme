@@ -10,6 +10,7 @@ function token(over: {
   unclaimedUsd?: number | null;
   gasWei?: string | null;
   fees?: boolean;
+  score?: number;
 }): TokenView {
   const address: Address = `0x${over.ticker.padEnd(40, "0")}`;
   return {
@@ -53,6 +54,7 @@ function token(over: {
     holdings: { tokenBalance: "0", tokenUsd: 0, numeraireBalance: "0", numeraireUsd: 0 },
     tweet: null,
     claim: null,
+    verdict: over.score === undefined ? null : { score: over.score, joke: "a pun", threshold: 7, hook: null },
     errors: [],
   };
 }

@@ -12,6 +12,7 @@ The bot calls the same three long.xyz backend endpoints the web app uses, then s
 2. `rules.yaml` decides whether it fires and which pair (numeraire) to use.
 3. For a reply or quote, the parent post's text and pictures are looked up so the coin can be about the exchange.
 4. Claude names the coin, proposes tickers, describes a logo scene, and classifies the tweet image (animal? meme?).
+   The same call judges the idea: it scores the ticker from 1 to 10 for how funny it is with zero context, and below 7 the launch stops right here (see "The funny judgement" below).
 5. The image follows the rule's `image` mode: a fresh gpt-image-1 picture for this tweet, the tweet's own image, or the pre-generated picture for the rule's keyword.
 6. The first available ticker is picked on-chain.
 7. Image and metadata are uploaded to IPFS through long.xyz, then long.xyz prepares the launch calldata.
@@ -21,7 +22,7 @@ The bot calls the same three long.xyz backend endpoints the web app uses, then s
 
 | What                                   | Where                                                | Why                                                                                                   |
 | -------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Anthropic API key                      | console.anthropic.com                                | Coin naming and the animal check (two short Sonnet calls per launch)                                  |
+| Anthropic API key                      | console.anthropic.com                                | Coin naming with the funny judgement, and the picture check (two short Claude calls per launch)       |
 | OpenAI API key                         | platform.openai.com                                  | gpt-image-1 images; optional if every rule has a `fallbackImage`                                      |
 | j7tracker login                        | discord.gg/j7tracker hands out free credentials      | The live tweet feed. Only needed for `npm run dev`, not for dry runs                                  |
 | Hot wallet with ETH on Robinhood Chain | `npm run gen-wallet`, then bridge a little ETH to it | Signs the launch tx. Gas is tiny (a launch costs well under 0.002 ETH); 0.01 ETH covers many launches |
@@ -83,6 +84,16 @@ If Privy rejects the headless login with a captcha error, connect the hot wallet
 ```bash
 npx tsx -e "import('./src/app.js').then(async m=>{const a=await m.buildApp();await a.privy.seedRefreshToken(process.argv[1]);console.log('ok')})" <refresh_token>
 ```
+
+## The funny judgement
+
+The namer is also the judge.
+Its prompt (`src/brain/claude.ts`) says the joke must be about the paired company, not the tweet, and gives the joke shapes that have sold: the logo or name that looks rude, an animal spliced into a product name, the tweet's subject used raw when it is funny on its own, a second meme layered on a working pun, the CEO's persona.
+It reads the tweet, the parent post for a reply or quote, the pair, and a dossier on the company from `src/config/dossiers.ts` (logo, products, CEO, running jokes); add a dossier there for every pair a rule uses, because that is where the puns come from.
+The call returns the idea with a score from 1 to 10 for how funny the ticker is with zero context, calibrated against past coins (BUTTHOLE on Anthropic 9, DEPLOY 2).
+Below `LAUNCH_SCORE_MIN` (7, in `src/config/judge.ts`) the launcher throws `LaunchRefused` before any picture is made, any ticker checked or anything uploaded, so a refusal spends the naming call and nothing else, and counts toward no cooldown or cap.
+Refused ideas are kept in `state.json` under `refusals` (the last 300) with the ticker, name, alternates, the joke or the reason it fell short, the logo scene, the model and the mode, and the dashboard's Launches panel lists them under "Not funny enough" so the scoring can be reviewed; launched coins carry their score on the card too.
+`npm run name-probe` prints the verdict for one tweet without launching anything.
 
 ## Rules
 
@@ -156,6 +167,7 @@ The bot refuses to start live if any startup check fails.
 ## Dashboard
 
 A local web page for the hot wallet: balance, creator-fee income, gas spent, net P&L, one card per launched token, and a Claim button that collects the token's creator fees.
+The Launches panel's header switches between the launched coins and "Not funny enough", the ideas the judge refused, each with its score, the judge's reason, the alternates, the logo it would have drawn, the tweet, and what the naming call cost.
 
 Claims pay out in the launched coin plus its stock token, neither of which pays for the next launch.
 The "Convert to ETH" button lists everything the wallet holds from launches and claims with a live quote each, and sells any of them (or all of them) for ETH, the coin that funds launches.
@@ -188,7 +200,7 @@ A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held 
 - Settings edits `settings.json` with a revision check, so two dashboards cannot overwrite each other; the panel shows when the bot has applied the revision. Switching to live asks for confirmation and is refused outright when this dashboard's `.env` has `LIVE=false`.
 - Rules (in the bottom bar) edits `rules.yaml` rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority. A rule whose account the running bot could not get onto the j7tracker feed is marked "not on j7tracker" with the server's reason; one whose account is on the feed but has not posted since the bot started is marked "not seen in feed". A rule whose account the running bot has not seen on the feed since it started carries a "not seen in feed" chip; hover it for what to do.
 - Log (in the bottom bar) tails `bot.log`; How a coin is made (the info button) explains the pipeline with the numbers in force.
-- Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings dialog totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
+- Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings dialog totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every judged tweet, launched or refused (the funny judgement is part of that call, so it costs nothing extra; plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. The Settings dialog and the Bot panel show the cost of a refusal, and the "Not funny enough" view totals what judging its ideas cost. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
 
 `npm run status` prints the same mode, image policy and build on the command line.
 

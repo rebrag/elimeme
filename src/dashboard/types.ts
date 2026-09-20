@@ -144,6 +144,18 @@ export interface TweetView extends TweetContent {
   fetchedAt: string;
 }
 
+/** The judge's verdict on a coin idea: the score decided whether it launched, the joke says why. */
+export interface VerdictView {
+  /** 1 to 10, how funny the ticker is with zero context. */
+  score: number;
+  /** What the pun is and why it works, or why the best candidate fell short. */
+  joke: string;
+  /** The score a launch needed at the time. */
+  threshold: number;
+  /** What in the post justified launching now, "none" for a routine post, null for verdicts from before the gate. */
+  hook: string | null;
+}
+
 export interface TokenView {
   address: Address;
   ticker: string;
@@ -160,8 +172,32 @@ export interface TokenView {
   tweet: TweetView | null;
   /** Latest claim for this token, if any. */
   claim: ClaimRecord | null;
+  /** What the judge scored it; null for launches from before the judge. */
+  verdict: VerdictView | null;
   /** Per-source failures; the card still renders with the fields that loaded. */
   errors: string[];
+}
+
+/**
+ * A coin idea the judge scored below the bar. No token exists: nothing was drawn, uploaded or sent, so the only
+ * credits spent were the naming call. Listed under "Not funny enough" so the scoring can be reviewed.
+ */
+export interface RefusedIdeaView {
+  /** Tweet id plus rule id: a tweet is judged at most once per rule. */
+  id: string;
+  ticker: string;
+  name: string;
+  alternates: string[];
+  keyword: string;
+  imagePrompt: string;
+  pair: { symbol: string; name: string };
+  launch: { startedAt: string; handle: string; rule: string; dryRun: boolean; elapsedMs: number };
+  verdict: VerdictView;
+  /** The Claude model that judged it, for the credits estimate. */
+  model: string;
+  links: { tweet: string };
+  /** The trigger tweet: from X when it serves it, else rebuilt from the text the judge read. */
+  tweet: TweetView | null;
 }
 
 export interface NumeraireHolding {
@@ -198,6 +234,8 @@ export interface Summary {
 export interface Portfolio {
   summary: Summary;
   tokens: TokenView[];
+  /** Ideas the judge refused, newest first. */
+  refused: RefusedIdeaView[];
 }
 
 export interface HealthView {
@@ -271,9 +309,10 @@ export type InstancePhase = "starting" | "running" | "stopping";
 
 /**
  * What the bot did with a tweet it picked up from the feed. "unmatched" is where every tweet starts; a matching
- * rule moves it through "launching" to "launched" or "failed", unless the mode or the guard stopped it first.
+ * rule moves it through "launching" to "launched" or "failed", unless the mode or the guard stopped it first, or
+ * the judge scored the idea below the bar ("refused").
  */
-export type FeedOutcome = "unmatched" | "paused" | "skipped" | "launching" | "launched" | "failed";
+export type FeedOutcome = "unmatched" | "paused" | "skipped" | "refused" | "launching" | "launched" | "failed";
 
 /** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
 export interface FeedTweet extends TweetContent {

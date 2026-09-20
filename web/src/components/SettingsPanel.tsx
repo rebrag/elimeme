@@ -279,10 +279,10 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
           </span>
           <input className="input mono" value={form.claudeModel} onChange={(e) => set("claudeModel", e.target.value)} />
           <span className="field__hint">
-            Names the coin, picks tickers, classifies pictures.{" "}
+            Names the coin, judges whether it is funny enough, picks tickers, classifies pictures.{" "}
             {naming === null
               ? "No price on file for this model."
-              : `≈ ${formatCost(naming)} per naming call, ≈ ${formatCost(vision)} per picture check.`}
+              : `≈ ${formatCost(naming)} per naming call (the judgement is part of it), ≈ ${formatCost(vision)} per picture check.`}
           </span>
         </label>
 
@@ -317,10 +317,18 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
               rules.yaml
             </span>
           )}
+          {estimate.perRefusal !== null && (
+            <span className="cost__caps">
+              ≈ {formatCost(estimate.perRefusal)} per tweet the judge refuses; refusals count toward no cap
+            </span>
+          )}
         </div>
         <ul className="cost__rows">
           <li>
-            <span>Naming (Claude, {form.claudeModel})</span>
+            <span>
+              Naming and the funny judgement (Claude, {form.claudeModel}); one call, spent on every judged tweet,
+              launched or refused
+            </span>
             <span className="mono">{formatCost(estimate.naming)}</span>
           </li>
           <li>
@@ -347,7 +355,8 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
           <span className="fact__bad">No price on file for {estimate.unknown.join(", ")}; add it in pricing.ts.</span>
         )}
         <span className="cost__note">
-          List prices as of {estimate.asOf} and rough token counts, so treat these as ballpark figures. gmgn.ai,
+          List prices as of {estimate.asOf} and rough token counts, so treat these as ballpark figures. The judge's
+          system prompt is cached, so tweets arriving within five minutes of each other cost less than shown. gmgn.ai,
           long.xyz, IPFS and the RPC are free; gas is paid in ETH and counted in the summary above.
         </span>
       </div>

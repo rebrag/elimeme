@@ -62,8 +62,9 @@ async function main(): Promise<void> {
     const t0 = Date.now();
     const idea = await brain.coinIdea(tweet, pair);
     console.log(
-      `${String(Date.now() - t0).padStart(5)}ms  ${idea.ticker.padEnd(9)} ${idea.name.padEnd(26)} alt=${idea.alternates.join("/")}`,
+      `${String(Date.now() - t0).padStart(5)}ms  ${idea.launch ? "LAUNCH " : "refuse "}${String(idea.score).padStart(2)}/10  ${idea.ticker.padEnd(12)} ${idea.name.padEnd(26)} alt=${idea.alternates.join("/")}`,
     );
+    console.log(`         joke:  ${idea.joke}`);
     console.log(`         image: ${idea.imagePrompt}`);
   }
 }
