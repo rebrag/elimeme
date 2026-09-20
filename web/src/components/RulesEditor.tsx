@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { formatCost, imageModeCost, visionCost } from "../../../src/config/pricing.js";
+import { RULE_DEFAULTS } from "../../../src/config/rules-defaults.js";
 import type { RawRule, RawRulesDefaults, RulesView, SettingsSeeds } from "../../../src/dashboard/types.js";
 import type { RulesState } from "../hooks/useRules.js";
 import { timeAgo } from "../lib/format.js";
 import { CreditsChip } from "./CreditsChip.js";
-import { AlertIcon } from "./Icons.js";
+import { AlertIcon, SearchIcon } from "./Icons.js";
 import { describeImageCost } from "./SettingsPanel.js";
 
 type ImageMode = NonNullable<RawRule["image"]>;
@@ -75,14 +76,49 @@ function ruleImageCost(rule: RawRule, settings: SettingsSeeds | null): string | 
   return describeImageCost(imageModeCost(rule.image ?? "cached", settings.reuseMissPolicy, settings.imageModel));
 }
 
-export function RulesEditor({ rules, settings }: Props) {
-  const view = rules.view;
-  if (!view) return <p className="muted">{rules.error ?? "Loading rules…"}</p>;
-  // Keyed on the etag: a save or a reload after a conflict starts the editor over from the file.
-  return <RulesForm key={view.etag} view={view} rules={rules} settings={settings} />;
+/** Whether a rule answers a search: its handle or pattern, the handles it is limited to, its pair, keyword or id. */
+export function ruleMatches(rule: RawRule, query: string): boolean {
+  const q = query.trim().replace(/^@/, "").toLowerCase();
+  if (q === "") return true;
+  const haystack = [rule.handle, rule.pattern, ...(rule.handles ?? []), rule.pair, rule.keyword, rule.id, rule.image]
+    .filter((v): v is string => typeof v === "string" && v !== "")
+    .map((v) => v.toLowerCase());
+  return haystack.some((v) => v.includes(q));
 }
 
-function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
+/**
+ * A rule's cooldowns as the bot applies them: the rule's own figure, else the file's default, else the loader's.
+ * `own` says whether the rule set it, so the list can show an inherited figure fainter.
+ */
+function effectiveCooldowns(rule: RawRule, defaults: RawRulesDefaults | null) {
+  return {
+    author: {
+      minutes: rule.cooldownMinutes ?? defaults?.cooldownMinutes ?? RULE_DEFAULTS.cooldownMinutes,
+      own: rule.cooldownMinutes !== undefined,
+    },
+    rule: {
+      minutes: rule.ruleCooldownMinutes ?? defaults?.ruleCooldownMinutes ?? RULE_DEFAULTS.ruleCooldownMinutes,
+      own: rule.ruleCooldownMinutes !== undefined,
+    },
+  };
+}
+
+export function RulesEditor({ rules, settings }: Props) {
+  const view = rules.view;
+  // The search outlives a save, which re-keys the form below.
+  const [query, setQuery] = useState("");
+  if (!view) return <p className="muted">{rules.error ?? "Loading rules…"}</p>;
+  // Keyed on the etag: a save or a reload after a conflict starts the editor over from the file.
+  return <RulesForm key={view.etag} view={view} rules={rules} settings={settings} query={query} onQuery={setQuery} />;
+}
+
+function RulesForm({
+  view,
+  rules,
+  settings,
+  query,
+  onQuery,
+}: Props & { view: RulesView; query: string; onQuery: (query: string) => void }) {
   const imageSource = settings?.imageSource ?? null;
   const vision = settings ? visionCost(settings.claudeModel) : null;
   const [draft, setDraft] = useState<Draft>(() => draftOf(view));
@@ -139,6 +175,10 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
   };
 
   const overridden = imageSource !== null && imageSource !== "rules";
+  // The list keeps every rule's position and the arrows move by one file position, so reordering waits for a
+  // cleared search rather than hopping over hidden rows.
+  const searching = query.trim() !== "";
+  const shown = searching ? draft.rules.filter((r) => ruleMatches(r, query)) : draft.rules;
 
   return (
     <div className="rules">
@@ -153,6 +193,24 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
         <span className="muted rules__saved" title={view.file}>
           saved {timeAgo(new Date(view.mtimeMs).toISOString())} · <span className="mono">{view.file}</span>
         </span>
+        {mode === "table" && (
+          <label className="rules__search">
+            <SearchIcon aria-hidden="true" />
+            <input
+              className="input"
+              type="search"
+              value={query}
+              onChange={(e) => onQuery(e.target.value)}
+              placeholder="Search handle, pattern, pair, keyword…"
+              aria-label="Search rules"
+            />
+            {searching && (
+              <span className="muted rules__search-count">
+                {shown.length} of {draft.rules.length}
+              </span>
+            )}
+          </label>
+        )}
         <div className="rules__mode">
           <button
             className={`btn btn--sm ${mode === "table" ? "btn--success" : "btn--ghost"}`}
@@ -298,103 +356,118 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
             </div>
           </details>
 
+          {searching && shown.length === 0 && <p className="muted rules__none">No rule matches "{query.trim()}".</p>}
           <ol className="rules__list">
-            {draft.rules.map((r, i) => (
-              <li key={r.key} className={`rule ${expanded.has(r.key) ? "rule--open" : ""}`}>
-                <div className="rule__row">
-                  <span className="rule__pos mono">{i + 1}</span>
-                  <span className="rule__who">
-                    {r.type === "account" ? (
-                      <span className="mono">@{r.handle || "?"}</span>
-                    ) : (
-                      <>
-                        <span className="mono">/{r.pattern || "?"}/</span>
-                        <span className="muted">
-                          {" "}
-                          {r.handles?.length ? `on @${r.handles.join(", @")}` : "on every account"}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                  <span className="badge badge--pair">{r.pair || "?"}</span>
-                  <span className="rule__keyword muted" title={r.keyword}>
-                    {r.keyword ?? ""}
-                  </span>
-                  <span
-                    className={`chip ${overridden ? "chip--off" : ""}`}
-                    title={
-                      overridden
-                        ? `overridden by "${imageSource}"`
-                        : `image mode: ${ruleImageCost(r, settings) ?? "cost unknown"}`
-                    }
-                  >
-                    {r.image ?? "cached"}
-                    {!overridden &&
-                    (r.image === "generate" || (r.image === "reuse" && settings?.reuseMissPolicy === "fallback"))
-                      ? ` · ${ruleImageCost(r, settings)}`
-                      : ""}
-                  </span>
-                  {describeGates(r).map((g) => (
+            {shown.map((r) => {
+              const i = draft.rules.indexOf(r);
+              const cooldowns = effectiveCooldowns(r, draft.defaults);
+              return (
+                <li key={r.key} className={`rule ${expanded.has(r.key) ? "rule--open" : ""}`}>
+                  <div className="rule__row">
+                    <span className="rule__pos mono">{i + 1}</span>
+                    <span className="rule__who">
+                      {r.type === "account" ? (
+                        <span className="mono">@{r.handle || "?"}</span>
+                      ) : (
+                        <>
+                          <span className="mono">/{r.pattern || "?"}/</span>
+                          <span className="muted">
+                            {" "}
+                            {r.handles?.length ? `on @${r.handles.join(", @")}` : "on every account"}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    <span className="badge badge--pair">{r.pair || "?"}</span>
+                    <span className="rule__keyword muted" title={r.keyword}>
+                      {r.keyword ?? ""}
+                    </span>
                     <span
-                      key={g}
-                      className={g === "meme only" ? "chip chip--credits" : "chip"}
+                      className={`chip ${overridden ? "chip--off" : ""}`}
                       title={
-                        g === "meme only"
-                          ? `one Claude vision call per matching tweet (≈ ${formatCost(vision)}), spent even when the launch is then skipped`
-                          : undefined
+                        overridden
+                          ? `overridden by "${imageSource}"`
+                          : `image mode: ${ruleImageCost(r, settings) ?? "cost unknown"}`
                       }
                     >
-                      {g === "meme only" && vision !== null ? `meme only · ≈ ${formatCost(vision)}/tweet` : g}
+                      {r.image ?? "cached"}
+                      {!overridden &&
+                      (r.image === "generate" || (r.image === "reuse" && settings?.reuseMissPolicy === "fallback"))
+                        ? ` · ${ruleImageCost(r, settings)}`
+                        : ""}
                     </span>
-                  ))}
-                  <span className="rule__cooldowns muted" title="author cooldown / rule cooldown">
-                    {r.cooldownMinutes ?? "·"}m / {r.ruleCooldownMinutes ?? "·"}m
-                  </span>
-                  <span className="rule__actions">
-                    <button
-                      className="icon-btn"
-                      type="button"
-                      onClick={() => move(r.key, -1)}
-                      disabled={i === 0}
-                      title="Move up (higher priority)"
-                      aria-label="Move up"
+                    {describeGates(r).map((g) => (
+                      <span
+                        key={g}
+                        className={g === "meme only" ? "chip chip--credits" : "chip"}
+                        title={
+                          g === "meme only"
+                            ? `one Claude vision call per matching tweet (≈ ${formatCost(vision)}), spent even when the launch is then skipped`
+                            : undefined
+                        }
+                      >
+                        {g === "meme only" && vision !== null ? `meme only · ≈ ${formatCost(vision)}/tweet` : g}
+                      </span>
+                    ))}
+                    <span
+                      className="rule__cooldowns muted"
+                      title={`Cooldowns: this author waits ${cooldowns.author.minutes} min between launches${cooldowns.author.own ? "" : " (default)"}; this rule waits ${cooldowns.rule.minutes} min${cooldowns.rule.own ? "" : " (default)"}. Faint figures come from the defaults.`}
                     >
-                      ↑
-                    </button>
-                    <button
-                      className="icon-btn"
-                      type="button"
-                      onClick={() => move(r.key, 1)}
-                      disabled={i === draft.rules.length - 1}
-                      title="Move down"
-                      aria-label="Move down"
-                    >
-                      ↓
-                    </button>
-                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => toggle(r.key)}>
-                      {expanded.has(r.key) ? "Close" : "Edit"}
-                    </button>
-                    <button
-                      className="icon-btn icon-btn--danger"
-                      type="button"
-                      onClick={() => remove(r.key)}
-                      title="Delete rule"
-                      aria-label="Delete rule"
-                    >
-                      ×
-                    </button>
-                  </span>
-                </div>
-                {expanded.has(r.key) && (
-                  <RuleFields
-                    rule={r}
-                    pairs={view.pairs}
-                    settings={settings}
-                    onChange={(patch) => setRule(r.key, patch)}
-                  />
-                )}
-              </li>
-            ))}
+                      author{" "}
+                      <span className={cooldowns.author.own ? undefined : "rule__inherited"}>
+                        {cooldowns.author.minutes}m
+                      </span>{" "}
+                      · rule{" "}
+                      <span className={cooldowns.rule.own ? undefined : "rule__inherited"}>
+                        {cooldowns.rule.minutes}m
+                      </span>
+                    </span>
+                    <span className="rule__actions">
+                      <button
+                        className="icon-btn"
+                        type="button"
+                        onClick={() => move(r.key, -1)}
+                        disabled={i === 0 || searching}
+                        title={searching ? "Clear the search to reorder" : "Move up (higher priority)"}
+                        aria-label="Move up"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        className="icon-btn"
+                        type="button"
+                        onClick={() => move(r.key, 1)}
+                        disabled={i === draft.rules.length - 1 || searching}
+                        title={searching ? "Clear the search to reorder" : "Move down"}
+                        aria-label="Move down"
+                      >
+                        ↓
+                      </button>
+                      <button className="btn btn--ghost btn--sm" type="button" onClick={() => toggle(r.key)}>
+                        {expanded.has(r.key) ? "Close" : "Edit"}
+                      </button>
+                      <button
+                        className="icon-btn icon-btn--danger"
+                        type="button"
+                        onClick={() => remove(r.key)}
+                        title="Delete rule"
+                        aria-label="Delete rule"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </div>
+                  {expanded.has(r.key) && (
+                    <RuleFields
+                      rule={r}
+                      pairs={view.pairs}
+                      settings={settings}
+                      onChange={(patch) => setRule(r.key, patch)}
+                    />
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </>
       )}

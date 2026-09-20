@@ -3,6 +3,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { getAddress } from "viem";
 import { loadPairs, type Pair } from "./pairs.js";
+import { RULE_DEFAULTS } from "./rules-defaults.js";
 
 const HandleSchema = z
   .string()
@@ -54,8 +55,8 @@ const KeywordRule = BaseRule.extend({
 });
 
 const DefaultsSchema = z.object({
-  cooldownMinutes: z.number().positive().default(10),
-  ruleCooldownMinutes: z.number().nonnegative().default(30),
+  cooldownMinutes: z.number().positive().default(RULE_DEFAULTS.cooldownMinutes),
+  ruleCooldownMinutes: z.number().nonnegative().default(RULE_DEFAULTS.ruleCooldownMinutes),
   includeReplies: z.boolean().default(false),
   includeRetweets: z.boolean().default(false),
   includeQuotes: z.boolean().default(false),

@@ -117,7 +117,7 @@ body {
   padding: 8px;
 }
 
-/* One panel at a time on a phone; the four together on a wide screen. Keep the breakpoint in step with lib/views.ts. */
+/* One panel at a time on a phone; the three together on a wide screen. Keep the breakpoint in step with lib/views.ts. */
 .quad {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -127,10 +127,29 @@ body {
   min-width: 0;
 }
 
+/*
+ * The bot takes the whole left column, so its feed gets the height. On the right the summary's tiles take the height
+ * they need (at most half) and the launches get the rest.
+ */
 @media (min-width: 1024px) {
   .quad {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: fit-content(50%) minmax(0, 1fr);
+    grid-template-areas:
+      "bot summary"
+      "bot launches";
+  }
+
+  .quad > .bot {
+    grid-area: bot;
+  }
+
+  .quad > .summary {
+    grid-area: summary;
+  }
+
+  .quad > .launches {
+    grid-area: launches;
   }
 }
 
@@ -2262,6 +2281,39 @@ body {
   font-size: 11.5px;
 }
 
+.rules__search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 220px;
+  min-width: 160px;
+  max-width: 360px;
+  color: var(--muted);
+}
+
+.rules__search > svg {
+  flex: none;
+}
+
+.rules__search > .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.rules__search-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rules__none {
+  margin: 0;
+  padding: 12px 0;
+  text-align: center;
+}
+
 .rules__mode {
   margin-left: auto;
   display: flex;
@@ -2351,6 +2403,12 @@ body {
 .rule__cooldowns {
   font-variant-numeric: tabular-nums;
   font-size: 11px;
+  white-space: nowrap;
+}
+
+/* A cooldown the rule inherits from the defaults, next to one it sets itself. */
+.rule__inherited {
+  color: var(--faint);
 }
 
 .rule__actions {

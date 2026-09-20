@@ -93,7 +93,7 @@ export function App() {
   const openSettings = useCallback(() => setDialog("settings"), []);
   const openHelp = useCallback(() => setDialog("help"), []);
 
-  // What the bottom bar picked, and what that means on this screen: desktop shows the four panels together, a
+  // What the bottom bar picked, and what that means on this screen: desktop shows the three panels together, a
   // phone shows one of them at a time.
   const [view, setView] = useState<View>(loadView);
   const desktop = useMediaQuery(DESKTOP_QUERY);
@@ -169,18 +169,16 @@ export function App() {
       <div className="app__alert">{error && <ErrorBanner message={error} stale={data !== null} />}</div>
 
       <main className="app__content">
-        {/* The four panels stay mounted whatever is on screen, so an unsaved rule edit survives a look at the log. */}
+        {/* The panels stay mounted whatever is on screen, so an unsaved rule edit survives a look at the log. */}
         <div className="quad" hidden={!(effective === "overview" || isQuadrant(effective))}>
           <BotPanel
             bot={bot}
             estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
             hidden={quadHidden("bot")}
           />
-          <Panel title="Rules" hint={rulesHint} hidden={quadHidden("rules")} fill>
-            <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
-          </Panel>
           <Panel
             title="Summary"
+            className="summary"
             hint={data ? "fees, holdings and gas in USD" : "loading…"}
             hidden={quadHidden("summary")}
           >
@@ -188,6 +186,7 @@ export function App() {
           </Panel>
           <Panel
             title="Launches"
+            className="launches"
             hint={launchesHint}
             actions={
               tokens.length > 0 ? (
@@ -214,6 +213,10 @@ export function App() {
             )}
           </Panel>
         </div>
+
+        <Panel title="Rules" hint={rulesHint} hidden={effective !== "rules"} fill>
+          <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
+        </Panel>
 
         {effective === "log" && (
           <Panel title="Log" hint={here ? "live" : "last run"} fill>

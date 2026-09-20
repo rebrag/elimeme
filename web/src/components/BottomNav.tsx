@@ -6,7 +6,7 @@ interface Item {
   view: View;
   label: string;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
-  /** Desktop shows the four panels together, so it offers the overview instead of each one. */
+  /** Desktop shows the three panels together, so it offers the overview instead of each one. */
   desktop: boolean;
   mobile: boolean;
 }
@@ -14,9 +14,9 @@ interface Item {
 const ITEMS: readonly Item[] = [
   { view: "overview", label: "Overview", icon: GridIcon, desktop: true, mobile: false },
   { view: "bot", label: "Bot", icon: BotIcon, desktop: false, mobile: true },
-  { view: "rules", label: "Rules", icon: RulesIcon, desktop: false, mobile: true },
   { view: "summary", label: "Summary", icon: StatsIcon, desktop: false, mobile: true },
   { view: "launches", label: "Launches", icon: LaunchIcon, desktop: false, mobile: true },
+  { view: "rules", label: "Rules", icon: RulesIcon, desktop: true, mobile: true },
   { view: "log", label: "Log", icon: LogIcon, desktop: true, mobile: true },
   { view: "history", label: "History", icon: HistoryIcon, desktop: true, mobile: true },
 ];
