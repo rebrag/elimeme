@@ -16,6 +16,7 @@ import type { Logger } from "../logger.js";
 import { ROBINHOOD_CHAIN_ID } from "../long/constants.js";
 import { BotError, type BotService } from "./bots.js";
 import { ClaimError, type ClaimService } from "./claims.js";
+import { ImageError, type TokenImageProxy } from "./images.js";
 import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
 import { SwapError, type SwapService } from "./swaps.js";
@@ -46,6 +47,7 @@ export interface ServerDeps {
   claims: ClaimService;
   swaps: SwapService;
   bots: BotService;
+  images: TokenImageProxy;
   settings: SettingsDeps;
   rules: RulesDeps;
   /** Also accepts a refresh of the long.xyz fee index; used by the Claim flow's manual refresh. */
@@ -137,6 +139,20 @@ export function createDashboardApp(d: ServerDeps): Hono {
     const token = await d.portfolio.getToken(c.req.param("address"));
     if (!token) return c.json<ApiError>({ error: "Unknown token", code: "unknown_token" }, 404);
     return c.json(token);
+  });
+
+  // Logos come through here rather than straight from storage.long.xyz; see TokenImageProxy for why.
+  app.get("/api/tokens/:address/image", async (c) => {
+    const address = c.req.param("address");
+    const source = await d.portfolio.imageSource(address);
+    if (!source) return c.json<ApiError>({ error: "Unknown token", code: "unknown_token" }, 404);
+    const image = await d.images.get(address, source);
+    if (!image) return c.json<ApiError>({ error: "No image", code: "no_image" }, 404);
+    c.header("ETag", image.etag);
+    c.header("Cache-Control", "private, max-age=3600");
+    if (c.req.header("if-none-match") === image.etag) return c.body(null, 304);
+    c.header("Content-Type", image.mime);
+    return c.body(new Uint8Array(image.bytes));
   });
 
   app.post("/api/tokens/:address/claim", async (c) => {
@@ -309,6 +325,7 @@ export function createDashboardApp(d: ServerDeps): Hono {
       return c.json(body, err.status);
     }
     if (err instanceof RulesError) return c.json<ApiError>({ error: err.message, code: err.code }, err.status);
+    if (err instanceof ImageError) return c.json<ApiError>({ error: err.message, code: err.code }, err.status);
     if (err instanceof SettingsConflict)
       return c.json<ApiError>({ error: err.message, code: "revision_conflict" }, 409);
     if (err instanceof BodyError) return c.json<ApiError>({ error: err.message, code: err.code }, 400);

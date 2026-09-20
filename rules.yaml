@@ -38,7 +38,7 @@ rules:
   - { type: account, handle: joshryanng, pair: ETH }
   - type: account
     handle: elonmusk
-    pair: TSLA
+    pair: SPCX
     keyword: Tesla Cybertruck
     includeReplies: true
     includeQuotes: true
@@ -69,13 +69,13 @@ rules:
     image: tweet
 
   # ---- Other direct accounts ----
-  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate }
-  - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket }
+  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate, requireImage: true }
+  - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket, requireImage: true }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
-  - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot }
-  - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
+  - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot, requireImage: true }
+  - { type: account, handle: anthropicai, pair: ANTHROPICx1L, keyword: wise AI assistant orb, requireImage: true }
   - { type: account, handle: claudeai, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: darioamodei, pair: ANTHROPICx1L, keyword: wise AI assistant orb }
   - { type: account, handle: apple, pair: AAPL, keyword: shiny apple }
@@ -87,7 +87,7 @@ rules:
   - { type: account, handle: finkd, pair: META, keyword: VR headset }
   - { type: account, handle: microsoft, pair: MSFT, keyword: four-color window }
   - { type: account, handle: larryellison, pair: ORCL, keyword: red database server }
-  - { type: account, handle: intel, pair: INTC, keyword: blue microchip }
+  - { type: account, handle: intel, pair: INTC, keyword: blue microchip, requireImage: true }
   - { type: account, handle: roblox, pair: RBLX, keyword: blocky game avatar }
   - { type: account, handle: figma, pair: FIG, keyword: design cursor and shapes }
   - { type: account, handle: palantirtech, pair: PLTR, keyword: glowing crystal ball of data }

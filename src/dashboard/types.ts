@@ -148,6 +148,7 @@ export interface TokenView {
   address: Address;
   ticker: string;
   name: string;
+  /** Dashboard-relative URL of the logo, served through the image proxy so the browser never meets Cloudflare. */
   imageUrl: string;
   pair: { symbol: string; name: string; address: Address; decimals: number };
   links: { tweet: string; long: string; explorer: string; x: string | null };

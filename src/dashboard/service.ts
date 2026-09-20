@@ -7,6 +7,7 @@ import { activePool, type BuilderFees, type LongAsset } from "../long/assets.js"
 import { longTokenImageUrl, longTokenUrl, ROBINHOOD_EXPLORER_URL } from "../long/constants.js";
 import { ERC20_ABI } from "../long/fees.js";
 import { readState, stateFile, type LaunchRecord } from "../store/state.js";
+import { tokenImagePath } from "./images.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
 import type { DashboardStore } from "./store.js";
@@ -138,6 +139,25 @@ export class PortfolioService {
     if (!isAddress(token)) return undefined;
     const t = token.toLowerCase();
     return (await this.liveLaunches()).find((l) => l.tokenAddress?.toLowerCase() === t);
+  }
+
+  /**
+   * Where long.xyz hosts the token's logo, for the image proxy to fetch from. Undefined for tokens this wallet did
+   * not launch. The asset record names the exact file; without one (lookup failed, asset not indexed yet) the
+   * conventional `.png` location is the best guess.
+   */
+  async imageSource(token: string): Promise<string | undefined> {
+    const launch = await this.findLaunch(token);
+    if (!launch) return undefined;
+    const address = getAddress(token);
+    let asset: LongAsset | null = null;
+    try {
+      asset = await this.asset(address);
+    } catch (err) {
+      this.d.log.debug({ token: address, err: (err as Error).message }, "asset lookup for image source failed");
+    }
+    const base = asset ? activePool(asset)?.base_token : null;
+    return base?.token_image_public_url ?? longTokenImageUrl(address);
   }
 
   /**
@@ -492,7 +512,7 @@ export class PortfolioService {
       address: s.address,
       ticker: s.launch.ticker || base?.token_symbol || "?",
       name: s.launch.name || base?.token_name || s.launch.ticker,
-      imageUrl: base?.token_image_public_url ?? longTokenImageUrl(s.address),
+      imageUrl: tokenImagePath(s.address),
       pair: s.pair,
       links: {
         tweet: s.launch.tweetUrl,

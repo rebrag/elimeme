@@ -20,6 +20,7 @@ import { LongApi } from "../long/api.js";
 import { createClients } from "../long/chain.js";
 import { BotService } from "./bots.js";
 import { ClaimService } from "./claims.js";
+import { TokenImageProxy } from "./images.js";
 import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
 import { PortfolioService } from "./service.js";
@@ -81,11 +82,13 @@ async function main(): Promise<void> {
     envLive: env.LIVE,
     log: log.child({ mod: "bots" }),
   });
+  const images = new TokenImageProxy({ cacheDir: resolve(env.CACHE_DIR), log: log.child({ mod: "images" }) });
   const app = createDashboardApp({
     portfolio,
     claims,
     swaps,
     bots,
+    images,
     settings: {
       stateDir: resolve(env.STATE_DIR),
       seeds: seedsFromEnv(env),

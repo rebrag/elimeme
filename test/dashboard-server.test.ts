@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
 import { BotError, type BotService } from "../src/dashboard/bots.js";
 import { ClaimError, type ClaimService } from "../src/dashboard/claims.js";
+import { ImageError, type TokenImageProxy } from "../src/dashboard/images.js";
 import { createDashboardApp, REQUEST_HEADER_VALUE } from "../src/dashboard/server.js";
 import type { PortfolioService } from "../src/dashboard/service.js";
 import { SwapError, type SwapService } from "../src/dashboard/swaps.js";
@@ -115,7 +116,7 @@ const portfolio: Portfolio = {
   tokens: [],
 };
 
-function build(opts: { envLive?: boolean; here?: boolean } = {}) {
+function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "elimeme-server-"));
   const rulesFile = join(dir, "rules.yaml");
   writeFileSync(rulesFile, RULES, "utf8");
@@ -172,7 +173,20 @@ function build(opts: { envLive?: boolean; here?: boolean } = {}) {
     findLaunch: vi.fn((address: string) =>
       Promise.resolve(address.toLowerCase() === TOKEN.toLowerCase() ? { tokenAddress: TOKEN } : undefined),
     ),
+    imageSource: vi.fn((address: string) =>
+      Promise.resolve(
+        address.toLowerCase() === TOKEN.toLowerCase() ? `https://storage.long.xyz/tokens/${address}.png` : undefined,
+      ),
+    ),
     invalidate: vi.fn(),
+  };
+  const logo = { bytes: Buffer.from("PNG!"), mime: "image/png", etag: '"logo-1"' };
+  const images = {
+    get: vi.fn((_address: string, source: string) => {
+      if (source.endsWith("/missing.png")) return Promise.resolve(null);
+      if (opts.imagesDown) return Promise.reject(new ImageError("blocked", 502, "upstream_challenge"));
+      return Promise.resolve(logo);
+    }),
   };
   const claims = {
     start: vi.fn((address: string) => {
@@ -201,6 +215,7 @@ function build(opts: { envLive?: boolean; here?: boolean } = {}) {
     claims: claims as unknown as ClaimService,
     swaps: swaps as unknown as SwapService,
     bots: bots as unknown as BotService,
+    images: images as unknown as TokenImageProxy,
     settings: { stateDir: dir, seeds, envLive: opts.envLive ?? false, canGenerate: true },
     rules: { file: rulesFile, pairs },
     refreshFees,
@@ -209,7 +224,7 @@ function build(opts: { envLive?: boolean; here?: boolean } = {}) {
     allowedOrigins: ["http://127.0.0.1:4780"],
     log: log as never,
   });
-  return { app, claims, swaps, refreshFees, portfolioService, bots, dir, rulesFile };
+  return { app, claims, swaps, refreshFees, portfolioService, bots, images, dir, rulesFile };
 }
 
 const guarded = { "X-Requested-With": REQUEST_HEADER_VALUE };
@@ -267,6 +282,37 @@ describe("dashboard API", () => {
     expect((await app.request("/api/claims/zzz")).status).toBe(404);
     expect(((await (await app.request("/api/claims")).json()) as ClaimRecord[]).map((c) => c.id)).toEqual(["c1"]);
     expect((await app.request("/api/nope")).status).toBe(404);
+  });
+
+  it("serves token logos through the image proxy with cache validators", async () => {
+    const { app, images, portfolioService } = build();
+    const res = await app.request(`/api/tokens/${TOKEN}/image`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("etag")).toBe('"logo-1"');
+    expect(res.headers.get("cache-control")).toBe("private, max-age=3600");
+    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("PNG!");
+    expect(images.get).toHaveBeenCalledWith(TOKEN, `https://storage.long.xyz/tokens/${TOKEN}.png`);
+
+    const revalidate = await app.request(`/api/tokens/${TOKEN}/image`, { headers: { "If-None-Match": '"logo-1"' } });
+    expect(revalidate.status).toBe(304);
+    expect(revalidate.headers.get("etag")).toBe('"logo-1"');
+
+    const unknown = await app.request("/api/tokens/0x0000000000000000000000000000000000000001/image");
+    expect(unknown.status).toBe(404);
+    expect((await unknown.json()) as unknown).toMatchObject({ code: "unknown_token" });
+
+    portfolioService.imageSource.mockResolvedValueOnce("https://storage.long.xyz/tokens/missing.png");
+    const missing = await app.request(`/api/tokens/${TOKEN}/image`);
+    expect(missing.status).toBe(404);
+    expect((await missing.json()) as unknown).toMatchObject({ code: "no_image" });
+  });
+
+  it("reports an upstream image failure as a 502 with its code", async () => {
+    const { app } = build({ imagesDown: true });
+    const res = await app.request(`/api/tokens/${TOKEN}/image`);
+    expect(res.status).toBe(502);
+    expect((await res.json()) as unknown).toMatchObject({ code: "upstream_challenge", error: "blocked" });
   });
 
   it("proxies the long.xyz fee refresh and invalidates the token", async () => {
