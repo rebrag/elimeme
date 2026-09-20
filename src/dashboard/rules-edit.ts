@@ -50,6 +50,7 @@ const RULE_KEYS = [
   "requireImage",
   "requireMeme",
   "minWords",
+  "minScore",
   "includeReplies",
   "includeRetweets",
   "includeQuotes",

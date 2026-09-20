@@ -2750,3 +2750,25 @@ body {
   color: var(--down);
   background: var(--down-dim);
 }
+
+/* Claim-all panel: shares the convert panel's table and footer, adds the tick column and the gas note */
+
+.claimall__tick {
+  width: 28px;
+  padding-right: 0;
+}
+
+.claimall__tick .check {
+  gap: 0;
+}
+
+.claimall__select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.claimall__note {
+  font-size: 12px;
+}

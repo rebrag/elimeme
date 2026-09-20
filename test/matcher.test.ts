@@ -68,6 +68,10 @@ describe("resolveRules", () => {
     expect(cfg.rules[4]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: false });
     expect(cfg.rules[0]?.minWords).toBe(0);
     expect(cfg.rules[5]?.minWords).toBe(2);
+    expect(cfg.rules[0]?.minScore).toBe(7);
+    expect(() =>
+      resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", minScore: 11 }] }, pairs),
+    ).toThrow();
     expect(() =>
       resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", image: "nope" }] }, pairs),
     ).toThrow();

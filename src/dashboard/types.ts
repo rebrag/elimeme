@@ -460,6 +460,8 @@ export interface RawRule {
   requireImage?: boolean;
   minWords?: number;
   requireMeme?: boolean;
+  /** The funny score a launch needs under this rule (0 to 10); the judge's default when unset, 0 never refuses. */
+  minScore?: number;
   image?: "cached" | "generate" | "tweet" | "reuse";
 }
 

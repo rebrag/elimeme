@@ -2,7 +2,8 @@ import { useState } from "react";
 import type { Summary } from "../../../src/dashboard/types.js";
 import { useNow } from "../hooks/useNow.js";
 import { shortAddress, timeAgo } from "../lib/format.js";
-import { CheckIcon, CopyIcon, ExternalIcon, GearIcon, InfoIcon, RefreshIcon, SwapIcon } from "./Icons.js";
+import { formatUsd } from "../lib/format.js";
+import { CheckIcon, CoinsIcon, CopyIcon, ExternalIcon, GearIcon, InfoIcon, RefreshIcon, SwapIcon } from "./Icons.js";
 
 interface Props {
   /** Null until the first portfolio load; the bar then shows the brand alone. */
@@ -10,6 +11,12 @@ interface Props {
   updatedAt: number | null;
   refreshing: boolean;
   onRefresh: () => void;
+  /** Opens the panel that claims the creator fees of every coin. */
+  onClaimAll: () => void;
+  /** Whether any pool holds fees for the wallet. */
+  claimable: boolean;
+  /** A claim is confirming right now. */
+  claiming: boolean;
   /** Opens the panel that sells held tokens for ETH. */
   onConvert: () => void;
   /** Whether the wallet holds anything a conversion could sell (or one is already running). */
@@ -27,6 +34,9 @@ export function TopBar({
   updatedAt,
   refreshing,
   onRefresh,
+  onClaimAll,
+  claimable,
+  claiming,
   onConvert,
   convertible,
   converting,
@@ -34,6 +44,7 @@ export function TopBar({
   onOpenSettings,
   onOpenHelp,
 }: Props) {
+  const claimableUsd = summary?.unclaimedUsd ?? 0;
   const [copied, setCopied] = useState(false);
   const now = useNow();
 
@@ -91,6 +102,22 @@ export function TopBar({
         >
           <RefreshIcon className={refreshing ? "spin" : ""} />
           <span className="topbar__label">Refresh</span>
+        </button>
+        <button
+          className="btn btn--primary btn--sm"
+          onClick={onClaimAll}
+          disabled={!claimable && !claiming}
+          aria-haspopup="dialog"
+          title={
+            claimable
+              ? "Claim the creator fees waiting in every coin's pool, one transaction per coin"
+              : "Nothing to claim: no pool holds fees for this wallet right now"
+          }
+        >
+          {claiming ? <span className="spinner spinner--light" aria-hidden="true" /> : <CoinsIcon />}
+          <span className="topbar__label">
+            {claiming ? "Claiming…" : claimableUsd > 0 ? `Claim ${formatUsd(claimableUsd)}` : "Claim fees"}
+          </span>
         </button>
         <button
           className="btn btn--primary btn--sm"

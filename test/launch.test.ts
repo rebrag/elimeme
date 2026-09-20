@@ -229,15 +229,38 @@ describe("Launcher funny judgement", () => {
     });
   });
 
-  it("refuses when the judge says launch but the score is short, and when the score passes but launch is false", async () => {
+  it("lets the score alone decide: short of the bar refuses, on the bar launches whatever the launch flag says", async () => {
     await expect(
       harness({ idea: { ...idea, launch: true, score: 6 } }).launcher.launch(tweet({}), tesla),
     ).rejects.toBeInstanceOf(LaunchRefused);
-    await expect(
-      harness({ idea: { ...idea, launch: false, score: 9 } }).launcher.launch(tweet({}), tesla),
-    ).rejects.toBeInstanceOf(LaunchRefused);
+    const flagged = await harness({ idea: { ...idea, launch: false, score: 9 } }).launcher.launch(tweet({}), tesla);
+    expect(flagged.idea.score).toBe(9);
     const r = await harness({ idea: { ...idea, score: 7 } }).launcher.launch(tweet({}), tesla);
     expect(r.idea.score).toBe(7);
+  });
+
+  it("honours a rule's own bar: minScore lowers it, and 0 launches a dull idea with its score on the record", async () => {
+    const lenient = resolveRules(
+      {
+        rules: [
+          { type: "account", handle: "nate", pair: "TSLA", keyword: "orb", minScore: 0 },
+          { type: "account", handle: "lower", pair: "TSLA", keyword: "orb", minScore: 5 },
+        ],
+      },
+      pairs,
+    ).rules as [(typeof cfg.rules)[number], (typeof cfg.rules)[number]];
+    expect(tesla.minScore).toBe(LAUNCH_SCORE_MIN);
+    const launched = await harness({ idea: dull }).launcher.launch(tweet({ authorHandle: "nate" }), lenient[0]);
+    expect(launched.idea).toBe(dull);
+    const six = { ...idea, launch: false, score: 6 };
+    const lowered = await harness({ idea: six }).launcher.launch(tweet({ authorHandle: "lower" }), lenient[1]);
+    expect(lowered.idea.score).toBe(6);
+    const err = await harness({ idea: { ...idea, score: 4 } })
+      .launcher.launch(tweet({ authorHandle: "lower" }), lenient[1])
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LaunchRefused);
+    expect((err as LaunchRefused).threshold).toBe(5);
+    expect((err as LaunchRefused).reason).toMatch(/needs 5$/);
   });
 
   it("still runs the meme gate first, so a non-meme is skipped without paying for the judge", async () => {

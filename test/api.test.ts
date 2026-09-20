@@ -71,6 +71,57 @@ describe("LongApi", () => {
       "Sec-Fetch-Site": "same-site",
     });
   });
+  it("retries through a Cloudflare challenge and names it when it persists", async () => {
+    const challenge = () =>
+      new Response("<!DOCTYPE html><title>Just a moment...</title>", {
+        status: 403,
+        headers: { "cf-mitigated": "challenge", "content-type": "text/html" },
+      });
+    let calls = 0;
+    const clears: typeof fetch = () => {
+      calls++;
+      return Promise.resolve(
+        calls < 3 ? challenge() : new Response(JSON.stringify({ result: { id: 1 } }), { status: 200 }),
+      );
+    };
+    const api = new LongApi(clears, undefined, undefined, [0, 0]);
+    expect(await api.getAsset("0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18")).toEqual({
+      status: 200,
+      indexed: true,
+      challenged: false,
+    });
+    expect(calls).toBe(3);
+
+    let stuck = 0;
+    const never: typeof fetch = () => {
+      stuck++;
+      return Promise.resolve(challenge());
+    };
+    const blocked = new LongApi(never, undefined, undefined, [0, 0]);
+    expect(await blocked.getAsset("0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18")).toMatchObject({
+      status: 403,
+      challenged: true,
+    });
+    expect(stuck).toBe(3);
+    await expect(
+      blocked.getBuilderFees(
+        "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
+        "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
+      ),
+    ).rejects.toThrow(/Cloudflare challenge/);
+    // A plain 403 from the API itself is not a challenge and is not retried.
+    let plain = 0;
+    const forbidden: typeof fetch = () => {
+      plain++;
+      return Promise.resolve(new Response(JSON.stringify({ message: "Forbidden resource" }), { status: 403 }));
+    };
+    await expect(
+      new LongApi(forbidden, undefined, undefined, [0, 0]).getAssetDetails(
+        "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
+      ),
+    ).rejects.toThrow(/Forbidden resource/);
+    expect(plain).toBe(1);
+  });
   it("surfaces backend error messages", async () => {
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(new Response(JSON.stringify({ message: ["ticker is reserved"] }), { status: 400 }));

@@ -114,6 +114,7 @@ Per-rule gates and image policy:
 
 - `requireImage: true` fires only when the tweet carries an image.
 - `requireMeme: true` fires only when Claude judges the tweet image to be a meme (a joke image, image macro, edited gag, cartoon), not a plain photo or screenshot.
+- `minScore: N` is the funny score (1 to 10) an idea needs before the rule launches it; 7 when unset. `minScore: 0` switches the judge off for the rule: every match launches and the score is only recorded, which is what an author whose audience buys on the name needs.
 - `image: cached` (default) uses the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 - `image: generate` makes a fresh gpt-image-1 picture per tweet: the tweet's own picture (or the parent post's) redrawn as a logo when there is one, otherwise the scene Claude describes for the coin. The cache is never reused; each picture is kept under `cache/images/generated/`.
 - `image: tweet` uses the tweet's own image as posted.
@@ -162,7 +163,8 @@ npm run dev              # connect to the feed (dry-run unless LIVE=true)
 On Windows a multi-line `--text` is cut at the first newline, so pass long posts with `--text-file`.
 `name-probe` only asks Claude for the coin idea, several times, so a naming rule or a new account's pair can be tuned without spending launches.
 Once the dry runs look right, set `LIVE=true` and start `npm run dev`.
-The bot refuses to start live if any startup check fails.
+A live start whose checks fail (long.xyz behind a Cloudflare challenge, an RPC blip, a wallet below the minimum) comes up in dry-run with the reason on the Bot panel and retries the checks every minute, going live by itself once they pass.
+Calls to api.long.xyz that meet a Cloudflare challenge are retried twice over a few seconds before the failure is reported.
 
 ## Dashboard
 

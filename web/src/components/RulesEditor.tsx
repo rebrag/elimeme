@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LAUNCH_SCORE_MIN } from "../../../src/config/judge.js";
 import { formatCost, imageModeCost, visionCost } from "../../../src/config/pricing.js";
 import { RULE_DEFAULTS } from "../../../src/config/rules-defaults.js";
 import type {
@@ -68,6 +69,7 @@ function describeGates(r: RawRule): string[] {
   if (r.requireMeme) out.push("meme only");
   else if (r.requireImage) out.push("image only");
   if (r.minWords) out.push(`${r.minWords}+ words`);
+  if (r.minScore !== undefined) out.push(r.minScore === 0 ? "never refused" : `score ${r.minScore}+`);
   return out;
 }
 
@@ -660,6 +662,24 @@ function RuleFields({
           value={rule.minWords ?? ""}
           onChange={(e) => onChange({ minWords: numberOr(e.target.value) })}
         />
+      </label>
+      <label className="field">
+        <span className="field__label">Funny score needed</span>
+        <input
+          className="input"
+          type="number"
+          min={0}
+          max={10}
+          step={1}
+          value={rule.minScore ?? ""}
+          placeholder={String(LAUNCH_SCORE_MIN)}
+          onChange={(e) => onChange({ minScore: numberOr(e.target.value) })}
+        />
+        <span className="field__hint">
+          {rule.minScore === 0
+            ? "0: the judge never refuses this rule; every match launches with its score on the card."
+            : `Out of 10, judged with zero context. Blank uses the default of ${LAUNCH_SCORE_MIN}; 0 switches the judge off for an author whose audience buys on the name.`}
+        </span>
       </label>
       <label className="field">
         <span className="field__label">Author cooldown (min)</span>

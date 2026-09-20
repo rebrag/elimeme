@@ -11,7 +11,6 @@
  */
 import { readFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
-import { LAUNCH_SCORE_MIN } from "../src/brain/claude.js";
 import { matchTweet } from "../src/rules/matcher.js";
 import { LaunchRefused, LaunchSkipped, refusalRecord } from "../src/long/launch.js";
 import type { TweetEvent, TweetKind } from "../src/feed/types.js";
@@ -141,7 +140,12 @@ async function main(): Promise<void> {
     txHash: result.txHash,
     tokenAddress: result.tokenAddress,
     error: null,
-    verdict: { score: result.idea.score, joke: result.idea.joke, threshold: LAUNCH_SCORE_MIN, hook: result.idea.hook },
+    verdict: {
+      score: result.idea.score,
+      joke: result.idea.joke,
+      threshold: match.rule.minScore,
+      hook: result.idea.hook,
+    },
   });
   console.log(
     JSON.stringify(

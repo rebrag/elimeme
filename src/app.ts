@@ -208,8 +208,12 @@ export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResu
   }
 
   try {
-    const { status, indexed } = await app.api.getAsset(KNOWN_ASSET_ADDRESS);
-    push("long-api", status === 200 && indexed, `GET ${LONG_API_URL}/assets/<$AI> -> ${status}, indexed=${indexed}`);
+    const { status, indexed, challenged } = await app.api.getAsset(KNOWN_ASSET_ADDRESS);
+    push(
+      "long-api",
+      status === 200 && indexed,
+      `GET ${LONG_API_URL}/assets/<$AI> -> ${status}, indexed=${indexed}${challenged ? " (Cloudflare challenge; usually clears within minutes)" : ""}`,
+    );
   } catch (err) {
     push("long-api", false, (err as Error).message);
   }

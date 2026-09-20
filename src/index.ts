@@ -10,7 +10,6 @@ import type { Settings } from "./dashboard/types.js";
 import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
-import { LAUNCH_SCORE_MIN } from "./brain/claude.js";
 import { LaunchRefused, LaunchSkipped, refusalRecord } from "./long/launch.js";
 import { stampFile, watchFile } from "./runtime/file-watch.js";
 import { startHeartbeat } from "./runtime/heartbeat.js";
@@ -21,6 +20,11 @@ import type { TweetEvent } from "./feed/types.js";
 
 /** How long a dashboard-requested stop waits for in-flight launches when the request does not say. */
 const DEFAULT_DRAIN_MS = 90_000;
+/**
+ * How often a bot that wants to be live but was refused (a check failed, the wallet lock was held) tries again.
+ * The usual causes pass on their own: a Cloudflare challenge on long.xyz, an RPC blip, a wallet topped up.
+ */
+const LIVE_RETRY_MS = 60_000;
 /** How often the rules are compared with j7tracker's account list between rule changes; the pool can shrink. */
 const TRACKING_RECHECK_MS = 30 * 60_000;
 
@@ -117,8 +121,17 @@ async function main(): Promise<void> {
 
   // ---- live grant: the wallet lock plus passing checks, taken when the mode is live and released when it is not ----
   let walletLock: WalletLock | null = null;
+  /** The attempt in progress, so a settings reload and the retry timer never take the lock twice. */
+  let granting: Promise<string | null> | null = null;
+  /** Whether a live grant has already run the startup checks, so a refused start does not run them twice. */
+  let checksRan = false;
 
-  async function grantLive(): Promise<string | null> {
+  function grantLive(): Promise<string | null> {
+    if (!granting) granting = grantLiveNow().finally(() => (granting = null));
+    return granting;
+  }
+
+  async function grantLiveNow(): Promise<string | null> {
     if (app.liveGranted) return null;
     if (!env.LIVE) return "LIVE=false in the environment; this process can only dry-run";
     try {
@@ -132,6 +145,7 @@ async function main(): Promise<void> {
       return err instanceof WalletLockHeld ? err.message : `wallet lock failed: ${(err as Error).message}`;
     }
     const checks = await runChecks(app, { requirePrivy: true, live: true });
+    checksRan = true;
     status.setChecks(checks);
     for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
     const failed = checks.filter((c) => !c.ok).map((c) => c.name);
@@ -145,6 +159,18 @@ async function main(): Promise<void> {
     return null;
   }
 
+  /** The timer's attempt: only while live is wanted and not held; the record and the log say how it went. */
+  async function retryLive(): Promise<void> {
+    if (app.liveGranted || app.settings.current.mode !== "live" || !env.LIVE) return;
+    const refused = await grantLive();
+    status.applySettings(app.settings.current, app.effectiveMode(), {
+      error: app.settings.error,
+      liveRefused: refused,
+    });
+    if (refused) log.warn({ reason: refused }, `live still refused; trying again in ${LIVE_RETRY_MS / 1000}s`);
+    else log.info("live granted on retry");
+  }
+
   async function revokeLive(): Promise<void> {
     app.liveGranted = false;
     if (walletLock) {
@@ -153,21 +179,27 @@ async function main(): Promise<void> {
     }
   }
 
-  // ---- startup checks; the fatal-on-failure rule for a live start is unchanged ----
+  // ---- startup checks. A live start whose checks fail is not fatal: the bot comes up dry with the reason on
+  // the registry record (the Bot panel shows "live requested" with it) and retries the grant every minute ----
   let liveRefused: string | null = null;
   if (app.settings.current.mode === "live") {
     liveRefused = await grantLive();
     if (liveRefused && env.LIVE) {
-      await fatal("refusing to start in LIVE mode", { reason: liveRefused });
+      log.error(
+        { reason: liveRefused },
+        `live refused at start; running dry and retrying every ${LIVE_RETRY_MS / 1000}s`,
+      );
     }
   }
   if (!app.liveGranted) {
-    const checks = await runChecks(app, { requirePrivy: true, live: false });
-    status.setChecks(checks);
-    for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
-    const failed = checks.filter((c) => !c.ok);
-    if (failed.length > 0)
-      log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing without sending");
+    if (!checksRan) {
+      const checks = await runChecks(app, { requirePrivy: true, live: false });
+      status.setChecks(checks);
+      for (const c of checks) log[c.ok ? "info" : "error"]({ check: c.name }, c.detail);
+      const failed = checks.filter((c) => !c.ok);
+      if (failed.length > 0)
+        log.warn({ failed: failed.map((f) => f.name) }, "startup checks failed; continuing without sending");
+    }
     log.info({ mode: app.effectiveMode(), liveRefused }, liveRefused ? "live refused; running dry" : "dry-run mode");
   }
   status.applySettings(app.settings.current, app.effectiveMode(), { error: app.settings.error, liveRefused });
@@ -364,7 +396,7 @@ async function main(): Promise<void> {
         verdict: {
           score: result.idea.score,
           joke: result.idea.joke,
-          threshold: LAUNCH_SCORE_MIN,
+          threshold: rule.minScore,
           hook: result.idea.hook,
         },
       });
@@ -432,6 +464,8 @@ async function main(): Promise<void> {
   const privyTimer = setInterval(() => {
     app.privy.getAccessToken().catch((err: Error) => log.warn({ err: err.message }, "privy keep-warm failed"));
   }, 10 * 60_000);
+  // A refused live grant is tried again until it is held or no longer wanted.
+  const liveRetryTimer = setInterval(() => void retryLive(), LIVE_RETRY_MS);
 
   // ---- shutdown: finish what is in flight (bounded), flush, withdraw from the registry ----
   let stopping = false;
@@ -441,6 +475,7 @@ async function main(): Promise<void> {
     status.setPhase("stopping");
     log.info({ reason, inFlight: status.inFlight, drainTimeoutMs }, "shutting down");
     clearInterval(privyTimer);
+    clearInterval(liveRetryTimer);
     clearInterval(trackingTimer);
     settingsWatch.stop();
     rulesWatch.stop();

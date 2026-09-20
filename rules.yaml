@@ -12,6 +12,9 @@
 #   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
 #   minWords: N          only fire when the tweet text has at least N words (links and @mentions do not count, a lone
 #                        emoji counts as one word). minWords: 2 drops one-word and single-emoji posts.
+#   minScore: N          the funny score (1-10, judged by Claude with zero context) an idea needs before this rule
+#                        launches it; 7 when unset. 0 switches the judge off for the rule: every match launches and
+#                        the score is only recorded. Use it for an author whose audience buys on the name.
 #   image: cached | generate | tweet | reuse
 #     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 #     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
@@ -32,23 +35,10 @@ defaults:
   maxPerDay: 200
 
 rules:
-  # Elon: every post, reply, and quote with at least two words (one-word and single-emoji posts are skipped).
-  # Replies are named together with the post they answer, and each coin gets a fresh picture made from the post's
-  # own image or the coin idea.
-  - type: account
-    handle: elonmusk
-    pair: SPCX
-    keyword: Tesla Cybertruck
-    includeReplies: true
-    includeQuotes: true
-    minWords: 2
-    image: reuse
-    cooldownMinutes: 1
-    ruleCooldownMinutes: 1
-    includeRetweets: true
-
-  # Nate (LONG): posts, replies, and quotes, paired with pre-IPO Anthropic, which is what he pitches. The ticker is the
-  # tweet's key word and the picture is drawn fresh to match it.
+  # Nate (LONG): posts, replies, and quotes. His audience buys on his name: two-word replies ("Board sit.") took
+  # thousands in volume while every Elon and SpaceX coin sat untouched (2026-09-20 analysis: 4 of the 8 coins that
+  # ever earned fees were his). The judge would refuse them all, so it is switched off for this rule.
+  # Elon and SpaceX were dropped the same day: 30 coins, one dollar of fees between them.
   - type: account
     handle: natan_benish
     pair: AI
@@ -56,6 +46,7 @@ rules:
     includeReplies: true
     includeQuotes: true
     image: generate
+    minScore: 0
     cooldownMinutes: 1
     ruleCooldownMinutes: 1
 
@@ -69,7 +60,6 @@ rules:
 
   # ---- Other direct accounts ----
   - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate, requireImage: true }
-  - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket, requireImage: true }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }

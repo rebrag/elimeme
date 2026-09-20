@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { getAddress } from "viem";
+import { LAUNCH_SCORE_MIN } from "./judge.js";
 import { loadPairs, type Pair } from "./pairs.js";
 import { RULE_DEFAULTS } from "./rules-defaults.js";
 
@@ -29,6 +30,11 @@ const BaseRule = z.object({
   minWords: z.number().int().nonnegative().optional(),
   /** Only fire when the tweet's image is judged to be a meme (implies requireImage; costs one vision call). */
   requireMeme: z.boolean().optional(),
+  /**
+   * The funny score (1 to 10) an idea needs before this rule launches it; LAUNCH_SCORE_MIN when unset. 0 launches
+   * every match the judge names (the score is still recorded), for an author whose audience buys on the name.
+   */
+  minScore: z.number().int().min(0).max(10).optional(),
   /**
    * Where the coin image comes from:
    *   cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
@@ -92,6 +98,8 @@ export interface ResolvedRule {
   requireImage: boolean;
   requireMeme: boolean;
   minWords: number;
+  /** The funny score a launch needs under this rule; 0 means the judge never refuses it. */
+  minScore: number;
   image: ImageMode;
 }
 
@@ -133,6 +141,7 @@ export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
       requireImage: (r.requireImage ?? false) || (r.requireMeme ?? false) || r.image === "tweet",
       requireMeme: r.requireMeme ?? false,
       minWords: r.minWords ?? 0,
+      minScore: r.minScore ?? LAUNCH_SCORE_MIN,
       image: r.image ?? "cached",
     };
     if (r.type === "account") return { ...common, type: "account", handle: r.handle };

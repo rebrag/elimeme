@@ -178,9 +178,10 @@ export class Launcher {
     mark("think");
     log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
 
-    // The judge's verdict ends the launch here when the joke is not funny enough: nothing below this line runs,
-    // so a refusal spends the naming call (and the picture check a rule may have asked for) and nothing more.
-    if (!clearsBar(idea)) throw new LaunchRefused(idea);
+    // The judge's verdict ends the launch here when the joke is not funny enough for this rule: nothing below this
+    // line runs, so a refusal spends the naming call (and the picture check a rule may have asked for) and nothing
+    // more. A rule with `minScore: 0` is never refused; the score is still on the record.
+    if (!clearsBar(idea, rule.minScore)) throw new LaunchRefused(idea, rule.minScore);
 
     // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([
