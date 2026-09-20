@@ -1,3 +1,4 @@
+import { LAUNCH_SCORE_MIN } from "../../../src/config/judge.js";
 import { formatCost, imageCost, namingCost, visionCost } from "../../../src/config/pricing.js";
 import type { BotMode, InstanceView, RulesView, SettingsView } from "../../../src/dashboard/types.js";
 
@@ -60,10 +61,15 @@ export function HowItWorks({ settings, rules, here }: Props) {
         effort), so the coin is about the exchange rather than the word "Yes".
       </li>
       <li>
-        <b>Name and ticker.</b> Claude (<span className="mono">{s.claudeModel}</span>, ≈ {formatCost(naming)} in
-        Anthropic credits per call) reads the post with its paired stock and proposes a name of at most 40 characters, a
-        ticker, three alternates, a visual keyword and a logo scene. The ticker is the post's punchline or coined term.
-        The rule's keyword is a naming hint except in generate mode.
+        <b>Name, ticker and the funny judgement.</b> Claude (<span className="mono">{s.claudeModel}</span>, ≈{" "}
+        {formatCost(naming)} in Anthropic credits per call) reads the post with its paired stock and a dossier on the
+        company (logo, products, CEO, running jokes), tries several joke shapes, and proposes a name of at most 40
+        characters, a ticker, alternates, a visual keyword and a logo scene. The joke is about the company, not the
+        tweet. The same call scores the idea from 1 to 10 for how funny it is with zero context; below{" "}
+        {LAUNCH_SCORE_MIN} the launch stops here, nothing is drawn or uploaded, and the idea is listed under "Not funny
+        enough" in the Launches panel with the judge's reason. The judgement is part of the naming call, so it costs
+        nothing extra, but a refused tweet still spends that call (≈ {formatCost(naming)}). The rule's keyword is a
+        naming hint except in generate mode.
       </li>
       <li>
         <b>Ticker on chain.</b> The first free ticker wins, checked in one multicall: the primary, then the alternates,

@@ -15,6 +15,7 @@ export const SORT_KEYS = [
   "claimed",
   "holding",
   "launchGas",
+  "score",
 ] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 export type SortDirection = "asc" | "desc";
@@ -33,6 +34,7 @@ export const SORT_LABELS: Record<SortKey, string> = {
   claimed: "Claimed fees",
   holding: "Holding value",
   launchGas: "Launch gas",
+  score: "Funny score",
 };
 
 /** The direction that reads naturally when a key is first picked: newest, biggest, and alphabetical A to Z. */
@@ -50,6 +52,7 @@ export const DEFAULT_DIRECTION: Record<SortKey, SortDirection> = {
   claimed: "desc",
   holding: "desc",
   launchGas: "desc",
+  score: "desc",
 };
 
 type SortValue = number | string | null;
@@ -89,6 +92,8 @@ export function sortValue(token: TokenView, key: SortKey): SortValue {
       return token.holdings.tokenUsd;
     case "launchGas":
       return gasNumber(token.launch.gasWei);
+    case "score":
+      return token.verdict?.score ?? null;
   }
 }
 

@@ -37,9 +37,13 @@ function coin(over: Partial<GmgnCoin> & { name: string }): GmgnCoin {
 }
 
 const idea: CoinIdea = {
+  hook: "the jacket",
+  launch: true,
+  score: 8,
   name: "Jensen Huang",
   ticker: "JENSEN",
   alternates: ["HUANG", "JHH", "LEATHER"],
+  joke: "The leather jacket is the real CEO",
   keyword: "leather jacket",
   imagePrompt: "A cartoon in a leather jacket",
 };

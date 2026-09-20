@@ -269,6 +269,7 @@ export function BotPanel({ bot, estimate, hidden = false }: Props) {
                           ? ""
                           : ` to ${formatCost(estimate.perLaunch.high)}`}{" "}
                         in API credits per launch
+                        {estimate.perRefusal !== null ? `, ≈ ${formatCost(estimate.perRefusal)} per refused idea` : ""}
                         {estimate.perDayMax !== null ? `, at most ≈ ${formatCost(estimate.perDayMax)} a day` : ""}
                       </span>
                     )}

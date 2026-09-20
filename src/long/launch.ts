@@ -3,7 +3,14 @@ import type { Clients } from "./chain.js";
 import type { LongApi, PreparedLaunch } from "./api.js";
 import type { PrivySession } from "./privy.js";
 import { pickTicker, type TickerReader } from "./factory.js";
-import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
+import {
+  clearsBar,
+  LAUNCH_SCORE_MIN,
+  NO_IMAGE,
+  type CoinNamer,
+  type CoinIdea,
+  type ImageCheck,
+} from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
 import type { LogoFinder } from "../brain/reuse.js";
 import type { ImageMode, ResolvedRule } from "../config/rules.js";
@@ -12,6 +19,7 @@ import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
+import type { RefusalRecord } from "../store/state.js";
 import { ROBINHOOD_EXPLORER_URL } from "./constants.js";
 
 /** What the launcher reads from the runtime settings; snapshotted once per launch. */
@@ -66,6 +74,48 @@ export class LaunchSkipped extends Error {
     super(reason);
     this.name = "LaunchSkipped";
   }
+}
+
+/**
+ * The judge scored its best idea below the bar. A kind of skip, so every caller that ignores skips ignores this
+ * too, but it carries the idea so the refusal can be kept and reviewed. Thrown before any picture is made or
+ * anything is uploaded: the naming call is the only credit spent.
+ */
+export class LaunchRefused extends LaunchSkipped {
+  constructor(
+    readonly idea: CoinIdea,
+    readonly threshold: number = LAUNCH_SCORE_MIN,
+  ) {
+    super(`not funny enough: ${idea.name} ($${idea.ticker}) scored ${idea.score}/10, needs ${threshold}`);
+    this.name = "LaunchRefused";
+  }
+}
+
+/** The record a refusal leaves in state.json; the bot and the dry-launch script write the same one. */
+export function refusalRecord(
+  err: LaunchRefused,
+  ctx: { tweet: TweetEvent; rule: ResolvedRule; model: string; dryRun: boolean; startedAt: Date; finishedAt: Date },
+): RefusalRecord {
+  const { idea } = err;
+  return {
+    tweetId: ctx.tweet.id,
+    tweetUrl: ctx.tweet.url,
+    handle: ctx.tweet.authorHandle,
+    text: ctx.tweet.text,
+    ruleId: ctx.rule.id,
+    pairSymbol: ctx.rule.pair.symbol,
+    name: idea.name,
+    ticker: idea.ticker,
+    alternates: idea.alternates,
+    keyword: idea.keyword,
+    imagePrompt: idea.imagePrompt,
+    verdict: { score: idea.score, joke: idea.joke, threshold: err.threshold, hook: idea.hook },
+    model: ctx.model,
+    dryRun: ctx.dryRun,
+    startedAt: ctx.startedAt.toISOString(),
+    finishedAt: ctx.finishedAt.toISOString(),
+    elapsedMs: ctx.finishedAt.getTime() - ctx.startedAt.getTime(),
+  };
 }
 
 function fill(template: string, tweet: TweetEvent): string {
@@ -127,6 +177,10 @@ export class Launcher {
     ]);
     mark("think");
     log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
+
+    // The judge's verdict ends the launch here when the joke is not funny enough: nothing below this line runs,
+    // so a refusal spends the naming call (and the picture check a rule may have asked for) and nothing more.
+    if (!clearsBar(idea)) throw new LaunchRefused(idea);
 
     // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([

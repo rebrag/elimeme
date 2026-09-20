@@ -41,7 +41,7 @@ const EnvSchema = z.object({
   STATE_DIR: z.string().default("state"),
   CACHE_DIR: z.string().default("cache"),
   LOG_LEVEL: z.string().default("info"),
-  CLAUDE_MODEL: z.string().default("claude-sonnet-5"),
+  CLAUDE_MODEL: z.string().default("claude-opus-5"),
   IMAGE_MODEL: z.string().default("gpt-image-1"),
   LIVE_IMAGE_TIMEOUT_MS: z
     .string()

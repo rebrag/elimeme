@@ -6,12 +6,21 @@ import type { LongApi } from "../long/api.js";
 import { activePool, type BuilderFees, type LongAsset } from "../long/assets.js";
 import { longTokenImageUrl, longTokenUrl, ROBINHOOD_EXPLORER_URL } from "../long/constants.js";
 import { ERC20_ABI } from "../long/fees.js";
-import { readState, stateFile, type LaunchRecord } from "../store/state.js";
+import { readState, stateFile, type LaunchRecord, type RefusalRecord } from "../store/state.js";
 import { tokenImagePath } from "./images.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
 import type { DashboardStore } from "./store.js";
-import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView, TweetView } from "./types.js";
+import type {
+  FeesView,
+  HoldingsView,
+  MarketView,
+  NumeraireHolding,
+  Portfolio,
+  RefusedIdeaView,
+  TokenView,
+  TweetView,
+} from "./types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 
 export interface PortfolioDeps {
@@ -107,7 +116,7 @@ export class PortfolioService {
   private readonly feesCache = new Map<string, Cached<BuilderFees>>();
   private portfolio: Cached<Portfolio> | undefined;
   private inflight: Promise<Portfolio> | undefined;
-  private stateCache: { mtimeMs: number; launches: LaunchRecord[] } | undefined;
+  private stateCache: { mtimeMs: number; launches: LaunchRecord[]; refusals: RefusalRecord[] } | undefined;
   /** Tweet ids X refused, with the time of the last attempt. */
   private readonly tweetMisses = new Map<string, number>();
 
@@ -117,18 +126,27 @@ export class PortfolioService {
     return this.d.wallet;
   }
 
-  /** The bot's launch log, re-read only when state.json changed on disk. */
-  async launches(): Promise<LaunchRecord[]> {
+  /** The bot's launch log and its refusals, re-read only when state.json changed on disk. */
+  private async state(): Promise<{ launches: LaunchRecord[]; refusals: RefusalRecord[] }> {
     let mtimeMs = -1;
     try {
       mtimeMs = (await stat(stateFile(this.d.stateDir))).mtimeMs;
     } catch {
       /* missing file reads as empty below */
     }
-    if (this.stateCache && this.stateCache.mtimeMs === mtimeMs) return this.stateCache.launches;
-    const launches = [...(await readState(this.d.stateDir)).launches];
-    this.stateCache = { mtimeMs, launches };
-    return launches;
+    if (this.stateCache && this.stateCache.mtimeMs === mtimeMs) return this.stateCache;
+    const state = await readState(this.d.stateDir);
+    this.stateCache = { mtimeMs, launches: [...state.launches], refusals: [...state.refusals] };
+    return this.stateCache;
+  }
+
+  async launches(): Promise<LaunchRecord[]> {
+    return (await this.state()).launches;
+  }
+
+  /** Ideas the judge refused, newest first. */
+  async refusals(): Promise<RefusalRecord[]> {
+    return [...(await this.state()).refusals].reverse();
   }
 
   async liveLaunches(): Promise<LaunchRecord[]> {
@@ -252,7 +270,7 @@ export class PortfolioService {
   }
 
   /** The trigger tweet, from the store or X (then stored for good); null when X will not serve it. */
-  private async tweet(launch: LaunchRecord): Promise<TweetView | null> {
+  private async tweet(launch: Pick<LaunchRecord, "tweetUrl" | "tweetId">): Promise<TweetView | null> {
     const id = tweetIdFromLaunch(launch);
     if (!id) return null;
     const cached = this.d.store.getTweet(id);
@@ -318,15 +336,50 @@ export class PortfolioService {
     return out;
   }
 
+  /**
+   * A refused idea as the card shows it. The tweet comes from X like a launch's does, but a refusal is kept for
+   * reviewing the judge, so when X will not serve the post the text the judge read stands in for it.
+   */
+  private async refusedView(r: RefusalRecord): Promise<RefusedIdeaView> {
+    const pair = this.d.pairs.find((p) => p.symbol === r.pairSymbol);
+    const fetched = await this.tweet(r);
+    const tweet: TweetView = fetched ?? {
+      id: tweetIdFromLaunch(r) ?? r.tweetId,
+      url: r.tweetUrl,
+      text: r.text,
+      authorName: r.handle,
+      authorHandle: r.handle,
+      avatarUrl: null,
+      mediaUrls: [],
+      createdAt: r.startedAt,
+      fetchedAt: r.finishedAt,
+    };
+    return {
+      id: `${r.tweetId}:${r.ruleId}`,
+      ticker: r.ticker,
+      name: r.name,
+      alternates: r.alternates,
+      keyword: r.keyword,
+      imagePrompt: r.imagePrompt,
+      pair: { symbol: r.pairSymbol, name: pair?.name ?? r.pairSymbol },
+      launch: { startedAt: r.startedAt, handle: r.handle, rule: r.ruleId, dryRun: r.dryRun, elapsedMs: r.elapsedMs },
+      verdict: { ...r.verdict, hook: r.verdict.hook ?? null },
+      model: r.model,
+      links: { tweet: r.tweetUrl },
+      tweet,
+    };
+  }
+
   private async build(): Promise<Portfolio> {
     const launches = await this.launches();
     const live = liveLaunches(launches);
     const withTx = launches.filter((l) => !l.dryRun && l.txHash);
 
-    const [ethUsd, ethBalanceWei, launchGas, sources] = await Promise.all([
+    const [ethUsd, ethBalanceWei, launchGas, refused, sources] = await Promise.all([
       this.d.prices.get(),
       this.d.publicClient.getBalance({ address: this.d.wallet }),
       mapLimit(withTx, CONCURRENCY, (l) => this.gasWei(l.txHash)),
+      mapLimit(await this.refusals(), CONCURRENCY, (r) => this.refusedView(r)),
       mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
         const address = getAddress(launch.tokenAddress as string);
         const [asset, fees, tweet] = await Promise.all([
@@ -427,6 +480,7 @@ export class PortfolioService {
         generatedAt: new Date().toISOString(),
       },
       tokens,
+      refused,
     };
   }
 
@@ -531,6 +585,7 @@ export class PortfolioService {
       holdings,
       tweet: s.tweet,
       claim: this.d.store.latestClaimFor(s.address) ?? null,
+      verdict: s.launch.verdict ? { ...s.launch.verdict, hook: s.launch.verdict.hook ?? null } : null,
       errors,
     };
   }

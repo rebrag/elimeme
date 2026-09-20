@@ -6,6 +6,8 @@ import {
   imageCost,
   imageModeCost,
   namingCost,
+  refusalCost,
+  refusalsCost,
   textCallCost,
   visionCost,
 } from "../src/config/pricing.js";
@@ -14,7 +16,18 @@ describe("pricing", () => {
   it("prices a Claude call from the model's list rates", () => {
     expect(textCallCost("claude-sonnet-5", { input: 1_000_000, output: 0 })).toBe(2);
     expect(textCallCost("claude-opus-5", { input: 0, output: 1_000_000 })).toBe(25);
-    expect(namingCost("claude-sonnet-5")).toBeCloseTo((900 * 2 + 350 * 10) / 1_000_000, 6);
+    expect(namingCost("claude-sonnet-5")).toBeCloseTo(
+      (CALL_TOKENS.naming.input * 2 + CALL_TOKENS.naming.output * 10) / 1_000_000,
+      6,
+    );
+    // The judgement is part of the naming call, so a refusal costs exactly that call.
+    expect(refusalCost("claude-sonnet-5")).toBe(namingCost("claude-sonnet-5"));
+    expect(refusalsCost(["claude-sonnet-5", "claude-haiku-4-5"])).toBeCloseTo(
+      (namingCost("claude-sonnet-5") as number) + (namingCost("claude-haiku-4-5") as number),
+      9,
+    );
+    expect(refusalsCost([])).toBe(0);
+    expect(refusalsCost(["claude-sonnet-5", "claude-unknown"])).toBeNull();
     expect(visionCost("claude-haiku-4-5")).toBeCloseTo(
       (CALL_TOKENS.vision.input * 1 + CALL_TOKENS.vision.output * 5) / 1_000_000,
       6,

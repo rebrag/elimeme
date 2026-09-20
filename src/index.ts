@@ -10,7 +10,8 @@ import type { Settings } from "./dashboard/types.js";
 import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
-import { LaunchSkipped } from "./long/launch.js";
+import { LAUNCH_SCORE_MIN } from "./brain/claude.js";
+import { LaunchRefused, LaunchSkipped, refusalRecord } from "./long/launch.js";
 import { stampFile, watchFile } from "./runtime/file-watch.js";
 import { startHeartbeat } from "./runtime/heartbeat.js";
 import { registryDir } from "./runtime/registry.js";
@@ -343,7 +344,7 @@ async function main(): Promise<void> {
       const result = await app.launcher.launch(tweet, rule);
       const finishedAt = new Date();
       status.tweetOutcome(tweet.id, "launched", {
-        detail: `${result.name} ($${result.ticker})${result.dryRun ? " (dry run)" : ""}`,
+        detail: `${result.name} ($${result.ticker}) ${result.idea.score}/10${result.dryRun ? " (dry run)" : ""}`,
       });
       app.store.recordLaunch({
         tweetId: tweet.id,
@@ -360,12 +361,39 @@ async function main(): Promise<void> {
         finishedAt: finishedAt.toISOString(),
         elapsedMs: finishedAt.getTime() - startedAt.getTime(),
         error: null,
+        verdict: {
+          score: result.idea.score,
+          joke: result.idea.joke,
+          threshold: LAUNCH_SCORE_MIN,
+          hook: result.idea.hook,
+        },
       });
       log.info(
         { timings: result.timings, feedLagMs: startedAt.getTime() - tweet.receivedAt.getTime() },
         "launch pipeline done",
       );
     } catch (err) {
+      if (err instanceof LaunchRefused) {
+        const { idea } = err;
+        status.tweetOutcome(tweet.id, "refused", {
+          detail: `${idea.name} ($${idea.ticker}) ${idea.score}/10: ${idea.joke}`,
+        });
+        app.store.recordRefusal(
+          refusalRecord(err, {
+            tweet,
+            rule,
+            model: app.settings.current.claudeModel,
+            dryRun: mode !== "live",
+            startedAt,
+            finishedAt: new Date(),
+          }),
+        );
+        log.info(
+          { id: tweet.id, handle: tweet.authorHandle, rule: rule.id, idea },
+          `refused: not funny enough (${idea.score}/${err.threshold})`,
+        );
+        return;
+      }
       if (err instanceof LaunchSkipped) {
         status.tweetOutcome(tweet.id, "skipped", { detail: err.reason });
         log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${err.reason}`);

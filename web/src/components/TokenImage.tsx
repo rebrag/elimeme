@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 interface Props {
-  src: string;
+  /** null when there is no picture at all (a refused idea never had one drawn): straight to the monogram. */
+  src: string | null;
   /** Tried in order when the previous one fails to load. */
   fallbacks?: string[] | undefined;
   ticker: string;
@@ -15,7 +16,7 @@ interface Props {
  * Clicking a loaded logo opens it full size in a lightbox; the monogram has nothing to enlarge and stays inert.
  */
 export function TokenImage({ src, fallbacks = [], ticker, name, size = 56 }: Props) {
-  const sources = [src, ...fallbacks.filter((f) => f !== src)];
+  const sources = [src, ...fallbacks.filter((f) => f !== src)].filter((s): s is string => Boolean(s));
   const [index, setIndex] = useState(0);
   const [lastSrc, setLastSrc] = useState(src);
   const [open, setOpen] = useState(false);

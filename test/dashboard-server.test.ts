@@ -114,6 +114,7 @@ const portfolio: Portfolio = {
     generatedAt: new Date().toISOString(),
   },
   tokens: [],
+  refused: [],
 };
 
 function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean } = {}) {

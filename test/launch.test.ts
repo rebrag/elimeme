@@ -1,7 +1,14 @@
 import pino from "pino";
 import { describe, expect, it } from "vitest";
-import { Launcher, LaunchSkipped, type LaunchDeps, type LaunchSettings } from "../src/long/launch.js";
-import { NO_IMAGE, type CoinIdea, type CoinNamer, type ImageCheck } from "../src/brain/claude.js";
+import {
+  Launcher,
+  LaunchRefused,
+  LaunchSkipped,
+  refusalRecord,
+  type LaunchDeps,
+  type LaunchSettings,
+} from "../src/long/launch.js";
+import { LAUNCH_SCORE_MIN, NO_IMAGE, type CoinIdea, type CoinNamer, type ImageCheck } from "../src/brain/claude.js";
 import type { ImageBytes, ImageService } from "../src/brain/images.js";
 import { resolveRules } from "../src/config/rules.js";
 import type { Pair } from "../src/config/pairs.js";
@@ -40,11 +47,28 @@ const [trump, elon, tesla, nvidia] = cfg.rules as [
 ];
 
 const idea: CoinIdea = {
+  hook: "the rocket is out of this world",
+  launch: true,
+  score: 8,
   name: "Out Of This World",
   ticker: "OOTW",
   alternates: ["WORLD", "OUTW", "OTW"],
+  joke: "Tesla cars are out of this world, and so is the rocket",
   keyword: "rocket",
   imagePrompt: "A cartoon rocket wearing sunglasses",
+};
+
+/** The judge's best candidate when nothing lands: kept for review, never launched. */
+const dull: CoinIdea = {
+  hook: "none",
+  launch: false,
+  score: 3,
+  name: "Quarterly Update",
+  ticker: "UPDATE",
+  alternates: [],
+  joke: "The tweet is an earnings note and the best pun only works if you read it",
+  keyword: "spreadsheet",
+  imagePrompt: "A bored cat asleep on a spreadsheet",
 };
 
 const parentPost: ParentTweet = {
@@ -92,6 +116,8 @@ function harness(opts: {
   canGenerate?: boolean;
   reuseMiss?: boolean;
   settings?: Partial<LaunchSettings>;
+  /** What the judge answers; the launchable `idea` unless a test wants a refusal. */
+  idea?: CoinIdea;
 }): Harness {
   const calls: string[] = [];
   const namedTweets: TweetEvent[] = [];
@@ -99,7 +125,7 @@ function harness(opts: {
     coinIdea: (t) => {
       calls.push("coinIdea");
       namedTweets.push(t);
-      return Promise.resolve(idea);
+      return Promise.resolve(opts.idea ?? idea);
     },
     inspectImage: (image) => {
       calls.push(`inspect:${image.filename}`);
@@ -167,6 +193,62 @@ function harness(opts: {
   };
   return { launcher: new Launcher(deps), calls, namedTweets };
 }
+
+describe("Launcher funny judgement", () => {
+  it("refuses an idea below the bar before any picture, ticker check or upload, and keeps the idea", async () => {
+    const h = harness({ idea: dull });
+    const t = tweet({ authorHandle: "elonmusk", id: "5" });
+    const err = await h.launcher.launch(t, elon).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LaunchRefused);
+    expect(err).toBeInstanceOf(LaunchSkipped);
+    const refused = err as LaunchRefused;
+    expect(refused.idea).toBe(dull);
+    expect(refused.threshold).toBe(LAUNCH_SCORE_MIN);
+    expect(refused.reason).toBe("not funny enough: Quarterly Update ($UPDATE) scored 3/10, needs 7");
+    // The naming call is the only thing that ran: no remix, no fresh picture, no cache lookup.
+    expect(h.calls).toEqual(["coinIdea"]);
+    const record = refusalRecord(refused, {
+      tweet: t,
+      rule: elon,
+      model: "claude-sonnet-5",
+      dryRun: true,
+      startedAt: new Date("2026-09-20T10:00:00.000Z"),
+      finishedAt: new Date("2026-09-20T10:00:02.500Z"),
+    });
+    expect(record).toMatchObject({
+      tweetId: "5",
+      handle: "elonmusk",
+      ruleId: elon.id,
+      pairSymbol: "TSLA",
+      ticker: "UPDATE",
+      name: "Quarterly Update",
+      verdict: { score: 3, threshold: 7, joke: dull.joke, hook: "none" },
+      model: "claude-sonnet-5",
+      dryRun: true,
+      elapsedMs: 2500,
+    });
+  });
+
+  it("refuses when the judge says launch but the score is short, and when the score passes but launch is false", async () => {
+    await expect(
+      harness({ idea: { ...idea, launch: true, score: 6 } }).launcher.launch(tweet({}), tesla),
+    ).rejects.toBeInstanceOf(LaunchRefused);
+    await expect(
+      harness({ idea: { ...idea, launch: false, score: 9 } }).launcher.launch(tweet({}), tesla),
+    ).rejects.toBeInstanceOf(LaunchRefused);
+    const r = await harness({ idea: { ...idea, score: 7 } }).launcher.launch(tweet({}), tesla);
+    expect(r.idea.score).toBe(7);
+  });
+
+  it("still runs the meme gate first, so a non-meme is skipped without paying for the judge", async () => {
+    const h = harness({ idea: dull, check: { isAnimal: false, animal: null, isMeme: false } });
+    const t = tweet({ authorHandle: "realdonaldtrump", mediaUrls: ["https://pbs.twimg.com/media/podium.jpg"] });
+    const err = await h.launcher.launch(t, trump).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LaunchSkipped);
+    expect(err).not.toBeInstanceOf(LaunchRefused);
+    expect(h.calls).not.toContain("coinIdea");
+  });
+});
 
 describe("Launcher image policy", () => {
   it("skips a requireMeme rule when the picture is not a meme, before naming anything", async () => {
