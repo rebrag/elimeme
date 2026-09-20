@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstanceView, RawRule } from "../src/dashboard/types.js";
-import { feedHandles, ruleHandles, unseenOnFeed } from "../web/src/lib/feed.js";
+import { feedHandles, ruleHandles, unseenOnFeed, untrackedReason } from "../web/src/lib/feed.js";
 import { record } from "./helpers/instance.js";
 
 const feed = {
@@ -9,6 +9,7 @@ const feed = {
   lastEventAt: "now",
   lastTweetAt: null,
   handles: ["tesla", "nvidia"],
+  tracking: { checkedAt: null, untracked: [], error: null },
 };
 
 function bot(over: Partial<InstanceView> = {}): InstanceView {
@@ -52,5 +53,21 @@ describe("feed hint", () => {
     expect(unseenOnFeed(keyword(["amd", "intel"]), seen)).toBe(true);
     // No bot to ask means no chip, however the rule looks.
     expect(unseenOnFeed(account("amd"), null)).toBe(false);
+  });
+
+  it("passes on the bot's verdict when j7tracker refused every handle a rule listens to", () => {
+    const refused = { handle: "amd", reason: "You need at least 15 deploys to add custom accounts." };
+    const tracking = { checkedAt: "now", untracked: [refused], error: null };
+    const checked = bot({ feed: { ...feed, tracking } });
+    expect(untrackedReason(account("AMD"), checked)).toBe(refused.reason);
+    expect(untrackedReason(account("tesla"), checked)).toBeNull();
+    // A keyword rule with one tracked handle can still fire, so it gets no verdict; one with none cannot.
+    expect(untrackedReason(keyword(["amd", "nvidia"]), checked)).toBeNull();
+    expect(untrackedReason(keyword(["amd"]), checked)).toBe(refused.reason);
+    expect(untrackedReason(keyword(), checked)).toBeNull();
+    // Nothing to say before the bot has checked, from a stale bot, or with no bot at all.
+    expect(untrackedReason(account("amd"), bot())).toBeNull();
+    expect(untrackedReason(account("amd"), bot({ feed: { ...feed, tracking }, stale: true }))).toBeNull();
+    expect(untrackedReason(account("amd"), null)).toBeNull();
   });
 });

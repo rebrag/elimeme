@@ -51,6 +51,7 @@ export class BotStatus {
     connectedAt: null,
     lastEventAt: null,
     lastTweetAt: null,
+    tracking: { checkedAt: null, untracked: [], error: null },
   };
   /** Every author the feed has delivered, backlog included; published sorted so the record is stable. */
   private readonly handles = new Set<string>();
@@ -118,6 +119,19 @@ export class BotStatus {
   backlogSeen(tweets: readonly TweetEvent[]): void {
     this.feed = { ...this.feed, lastEventAt: this.stamp() };
     for (const t of tweets) this.handles.add(t.authorHandle.toLowerCase());
+  }
+
+  /** The rules were compared with j7tracker's account list; these handles are the ones the feed will not deliver. */
+  trackingChecked(untracked: readonly { handle: string; reason: string }[]): void {
+    this.feed = {
+      ...this.feed,
+      tracking: { checkedAt: this.stamp(), untracked: untracked.map((u) => ({ ...u })), error: null },
+    };
+  }
+
+  /** The comparison itself failed; what the last successful pass found stays on show with the error beside it. */
+  trackingFailed(error: string): void {
+    this.feed = { ...this.feed, tracking: { ...this.feed.tracking, error } };
   }
 
   /** A tweet came off the feed: it joins the recent list as unmatched until `tweetOutcome` says otherwise. */
@@ -188,7 +202,11 @@ export class BotStatus {
       reuseMissPolicy: this.reuseMissPolicy,
       settings: { ...this.settings },
       rules: { ...this.rules },
-      feed: { ...this.feed, handles: [...this.handles].sort() },
+      feed: {
+        ...this.feed,
+        tracking: { ...this.feed.tracking, untracked: this.feed.tracking.untracked.map((u) => ({ ...u })) },
+        handles: [...this.handles].sort(),
+      },
       inFlight: this.inFlight,
       recentTweets: this.recentTweets.map((t) => ({
         ...t,

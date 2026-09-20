@@ -35,6 +35,7 @@ rules:
   # Elon: every post, reply, and quote with at least two words (one-word and single-emoji posts are skipped).
   # Replies are named together with the post they answer, and each coin gets a fresh picture made from the post's
   # own image or the coin idea.
+  - { type: account, handle: joshryanng, pair: ETH }
   - type: account
     handle: elonmusk
     pair: TSLA
@@ -87,7 +88,6 @@ rules:
   - { type: account, handle: microsoft, pair: MSFT, keyword: four-color window }
   - { type: account, handle: larryellison, pair: ORCL, keyword: red database server }
   - { type: account, handle: intel, pair: INTC, keyword: blue microchip }
-  - { type: account, handle: michaeldell, pair: DELL, keyword: sleek laptop }
   - { type: account, handle: roblox, pair: RBLX, keyword: blocky game avatar }
   - { type: account, handle: figma, pair: FIG, keyword: design cursor and shapes }
   - { type: account, handle: palantirtech, pair: PLTR, keyword: glowing crystal ball of data }

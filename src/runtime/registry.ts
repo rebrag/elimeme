@@ -124,9 +124,24 @@ export const InstanceRecordSchema = z
         lastEventAt: nullableString,
         lastTweetAt: nullableString,
         handles: z.array(z.string()).catch([]),
+        tracking: z
+          .object({
+            checkedAt: nullableString,
+            untracked: z.array(z.object({ handle: z.string(), reason: z.string() })).catch([]),
+            error: nullableString,
+          })
+          .loose()
+          .catch({ checkedAt: null, untracked: [], error: null }),
       })
       .loose()
-      .default({ connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null, handles: [] }),
+      .default({
+        connected: false,
+        connectedAt: null,
+        lastEventAt: null,
+        lastTweetAt: null,
+        handles: [],
+        tracking: { checkedAt: null, untracked: [], error: null },
+      }),
     inFlight: z.number().int().default(0),
     /** A list a newer build wrote in a shape this one cannot read is dropped, never the whole record. */
     recentTweets: z.array(FeedTweetSchema).catch([]),
@@ -174,10 +189,26 @@ export function samePath(a: string, b: string, platform?: NodeJS.Platform): bool
   return pathKey(a, platform) === pathKey(b, platform);
 }
 
+/**
+ * Windows refuses to rename over a file another process has open, and a dashboard reads these records every
+ * second, so the swap is tried a few times a few milliseconds apart before it is given up.
+ */
+const RENAME_ATTEMPTS = 6;
+const RENAME_RETRY_MS = 15;
+
 async function writeJson(file: string, value: unknown): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
-  await rename(tmp, file);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rename(tmp, file);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if ((code !== "EPERM" && code !== "EBUSY") || attempt >= RENAME_ATTEMPTS) throw err;
+      await new Promise((r) => setTimeout(r, RENAME_RETRY_MS * attempt));
+    }
+  }
 }
 
 export async function writeInstance(dir: string, record: InstanceRecord): Promise<void> {

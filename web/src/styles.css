@@ -2436,6 +2436,21 @@ body {
   color: var(--faint);
 }
 
+/* j7tracker refused to put the account on the feed, so the rule is dead until that changes. */
+.chip--untracked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warn);
+  background: var(--warn-dim);
+  border-color: transparent;
+}
+
+.chip--untracked > svg {
+  width: 12px;
+  height: 12px;
+}
+
 /* Log */
 
 .logtail {

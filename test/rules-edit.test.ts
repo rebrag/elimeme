@@ -28,9 +28,10 @@ describe("rules editing", () => {
     expect(view.defaults?.maxPerHour).toBeGreaterThan(0);
     expect(view.defaults?.maxPerDay).toBeGreaterThanOrEqual(view.defaults?.maxPerHour ?? 0);
     expect(view.rules.length).toBeGreaterThan(30);
-    expect(view.rules[0]).toMatchObject({ type: "account", handle: "elonmusk", pair: "TSLA" });
+    // The rules are edited from the dashboard too, so the test looks for a fixture rule rather than a position.
+    expect(view.rules).toContainEqual(expect.objectContaining({ type: "account", handle: "elonmusk", pair: "TSLA" }));
     expect(view.resolved).toMatchObject({ ok: true });
-    if (view.resolved.ok) expect(view.resolved.ids[0]).toBe("account:elonmusk:TSLA");
+    if (view.resolved.ok) expect(view.resolved.ids).toContain("account:elonmusk:TSLA");
   });
 
   it("changes one value on a flow rule and leaves everything else byte for byte", () => {

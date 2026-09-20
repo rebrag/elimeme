@@ -123,7 +123,14 @@ function build(opts: { envLive?: boolean; here?: boolean } = {}) {
     ...record({
       pid: 55,
       stateDir: dir,
-      feed: { connected: true, connectedAt: "now", lastEventAt: "now", lastTweetAt: null, handles: ["tesla"] },
+      feed: {
+        connected: true,
+        connectedAt: "now",
+        lastEventAt: "now",
+        lastTweetAt: null,
+        handles: ["tesla"],
+        tracking: { checkedAt: null, untracked: [], error: null },
+      },
     }),
     stale: false,
     here: true,

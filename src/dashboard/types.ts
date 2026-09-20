@@ -339,6 +339,17 @@ export interface InstanceRecord {
      * until that account is added to the watched accounts in the j7tracker UI. Resets with the process.
      */
     handles: string[];
+    /**
+     * The bot's own answer to the same question: it asks j7tracker's account API which handles the rules name are
+     * on the feed and adds the ones it can (see feed/j7accounts.ts). `untracked` lists the handles the feed does
+     * not deliver, each with the server's reason; `checkedAt` is null before the first pass.
+     */
+    tracking: {
+      checkedAt: string | null;
+      untracked: { handle: string; reason: string }[];
+      /** The last pass failed outright (network, expired token); `untracked` is from the pass before. */
+      error: string | null;
+    };
   };
   inFlight: number;
   /** The last tweets the feed delivered, newest first, capped by the bot (FEED_RECENT_LIMIT in runtime/status.ts). */

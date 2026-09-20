@@ -186,7 +186,14 @@ describe("BotService", () => {
         cwd: join(home, "elsewhere"),
         rulesFile: join(home, "elsewhere", "rules.yaml"),
         build: { ...build, sha: "b".repeat(40), shortSha: "bbbbbbb" },
-        feed: { connected: true, connectedAt: "now", lastEventAt: "now", lastTweetAt: null, handles: ["tesla"] },
+        feed: {
+          connected: true,
+          connectedAt: "now",
+          lastEventAt: "now",
+          lastTweetAt: null,
+          handles: ["tesla"],
+          tracking: { checkedAt: null, untracked: [], error: null },
+        },
       }),
     );
     alive.add(9);

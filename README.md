@@ -57,8 +57,11 @@ On connect the server sends `initialTweets` (the last 100 tweets); these are mar
 Live posts arrive on the `tweet` event with `author.handle`, `text`, `isRetweet` / `isQuote` / `isReply` flags, `media.images`, and `tweetUrl`.
 Non-Twitter items (type `EXTERNAL`, e.g. Instagram) are ignored.
 
-The feed carries every account j7tracker tracks, so a rule only fires if that account is in the feed.
-If a handle you care about never shows up, add it to your watched accounts in the j7tracker UI.
+The feed carries three kinds of account and nothing else: the main feed j7tracker tracks for everyone (about 1,500 accounts, mostly news outlets), the accounts this login tracks privately (each takes a slot, earned with deploys made through j7tracker or bought there), and "available" accounts other logins track privately, which anyone may add to their own feed for free.
+A rule for an account outside those three never fires.
+
+The bot keeps the feed in step with the rules on its own: at startup, after every change to `rules.yaml`, and every half hour it asks j7tracker's account API (`J7_API_URL`, the same session token as the socket) which handles the rules name are on the feed, adds the ones the available pool offers, and tries a private slot for the rest.
+What the server refuses is logged and shown on the Rules view as "not on j7tracker" with the server's reason, most often that the login has no private slot.
 The Rules view in the dashboard marks such rules "not seen in feed" while a bot is running and connected: the bot reports every author the feed has delivered since it started, backlog included, and a rule none of whose handles is among them cannot fire.
 
 Test the feed alone, without Privy or the wallet:
@@ -183,7 +186,7 @@ A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held 
 - Stop writes a request the bot picks up at its next heartbeat; it finishes in-flight launches (90 s at most), flushes its state and exits. Signals are not used because on Windows they end the process without running anything. Kill is offered only when a stop has overrun or the heartbeat has gone stale.
 - Restart (or "Restart from here", when the running bot came from another checkout) stops the current bot and starts one from this checkout.
 - Settings edits `settings.json` with a revision check, so two dashboards cannot overwrite each other; the panel shows when the bot has applied the revision. Switching to live asks for confirmation and is refused outright when this dashboard's `.env` has `LIVE=false`.
-- Rules (in the bottom bar) edits `rules.yaml` rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority. A rule whose account the running bot has not seen on the feed since it started carries a "not seen in feed" chip; hover it for what to do.
+- Rules (in the bottom bar) edits `rules.yaml` rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority. A rule whose account the running bot could not get onto the j7tracker feed is marked "not on j7tracker" with the server's reason; one whose account is on the feed but has not posted since the bot started is marked "not seen in feed". A rule whose account the running bot has not seen on the feed since it started carries a "not seen in feed" chip; hover it for what to do.
 - Log (in the bottom bar) tails `bot.log`; How a coin is made (the info button) explains the pipeline with the numbers in force.
 - Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings dialog totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
 

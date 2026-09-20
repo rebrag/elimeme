@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildApp, runChecks, type App } from "./app.js";
-import { loadRules } from "./config/rules.js";
+import { loadRules, type ResolvedRule } from "./config/rules.js";
 import { describeEstimate, estimateLaunch, rulesCostFromConfig } from "./config/pricing.js";
 import { readSettings, settingsFile } from "./config/settings.js";
 import { formatVersion } from "./config/version.js";
 import type { Settings } from "./dashboard/types.js";
+import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
 import { LaunchSkipped } from "./long/launch.js";
@@ -19,6 +20,13 @@ import type { TweetEvent } from "./feed/types.js";
 
 /** How long a dashboard-requested stop waits for in-flight launches when the request does not say. */
 const DEFAULT_DRAIN_MS = 90_000;
+/** How often the rules are compared with j7tracker's account list between rule changes; the pool can shrink. */
+const TRACKING_RECHECK_MS = 30 * 60_000;
+
+/** Every handle the rules listen to; a keyword rule without handles listens to the whole feed and names none. */
+function ruleHandles(rules: readonly ResolvedRule[]): string[] {
+  return rules.flatMap((r) => (r.type === "account" ? (r.handle ? [r.handle] : []) : (r.handles ?? [])));
+}
 
 function isAlive(pid: number): boolean {
   try {
@@ -169,6 +177,47 @@ async function main(): Promise<void> {
     );
   }
 
+  // ---- the accounts the feed carries: every handle the rules name is added to this login's j7tracker feed when
+  // the server allows it, and the rest are reported so the Rules view can say why a rule cannot fire ----
+  const accounts = new J7Accounts({ jwt: env.J7_JWT as string, baseUrl: env.J7_API_URL });
+  let trackingRun: Promise<void> | null = null;
+  let trackingAgain = false;
+  function syncTracking(): Promise<void> {
+    // A rules change during a pass queues one more pass, so the last file always gets checked.
+    if (trackingRun) {
+      trackingAgain = true;
+      return trackingRun;
+    }
+    trackingRun = (async () => {
+      do {
+        trackingAgain = false;
+        try {
+          const result = await ensureTracked(accounts, ruleHandles(app.rules.rules));
+          status.trackingChecked(result.untracked);
+          if (result.added.length > 0) log.info({ added: result.added }, "added accounts to the j7tracker feed");
+          for (const u of result.untracked) {
+            log.warn(
+              { handle: u.handle, reason: u.reason },
+              "account is not on the j7tracker feed; its rule cannot fire",
+            );
+          }
+          log.info(
+            { tracked: result.tracked.length, untracked: result.untracked.length, slots: result.slots },
+            "j7tracker accounts checked",
+          );
+        } catch (err) {
+          const message = (err as Error).message;
+          status.trackingFailed(message);
+          log.warn({ err: message }, "could not check the j7tracker accounts");
+        }
+      } while (trackingAgain);
+      trackingRun = null;
+    })();
+    return trackingRun;
+  }
+  void syncTracking();
+  const trackingTimer = setInterval(() => void syncTracking(), TRACKING_RECHECK_MS);
+
   // ---- hot reload: settings.json and rules.yaml are re-read when they change on disk ----
   async function reloadSettings(): Promise<void> {
     let next: Settings;
@@ -205,6 +254,7 @@ async function main(): Promise<void> {
       app.rules = next;
       status.rulesLoaded(mtimeMs, next.rules.length);
       log.info({ count: next.rules.length, rules: next.rules.map((r) => r.id) }, "rules reloaded");
+      void syncTracking();
     } catch (err) {
       const message = (err as Error).message;
       status.rulesRejected(mtimeMs, message);
@@ -363,6 +413,7 @@ async function main(): Promise<void> {
     status.setPhase("stopping");
     log.info({ reason, inFlight: status.inFlight, drainTimeoutMs }, "shutting down");
     clearInterval(privyTimer);
+    clearInterval(trackingTimer);
     settingsWatch.stop();
     rulesWatch.stop();
     feed.disconnect();

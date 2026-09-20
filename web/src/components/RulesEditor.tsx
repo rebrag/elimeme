@@ -9,7 +9,7 @@ import type {
   SettingsSeeds,
 } from "../../../src/dashboard/types.js";
 import type { RulesState } from "../hooks/useRules.js";
-import { feedHandles, ruleHandles, unseenOnFeed } from "../lib/feed.js";
+import { feedHandles, ruleHandles, unseenOnFeed, untrackedReason } from "../lib/feed.js";
 import { timeAgo } from "../lib/format.js";
 import { CreditsChip } from "./CreditsChip.js";
 import { AlertIcon, SearchIcon } from "./Icons.js";
@@ -95,15 +95,30 @@ export function ruleMatches(rule: RawRule, query: string): boolean {
   return haystack.some((v) => v.includes(q));
 }
 
-/** Why a rule shows "not seen in feed": what the bot has and has not received, and what to do about it. */
-function unseenTitle(rule: RawRule, here: InstanceView): string {
-  const who = ruleHandles(rule)
+function whoOf(rule: RawRule): string {
+  return ruleHandles(rule)
     .map((h) => `@${h}`)
     .join(", ");
+}
+
+/** Why a rule shows "not seen in feed": what the bot has and has not received, and what that means. */
+function unseenTitle(rule: RawRule, here: InstanceView): string {
+  const checked = here.feed.tracking.checkedAt !== null;
   return (
-    `j7tracker has not delivered a post from ${who} since the bot started ${timeAgo(here.startedAt)}, so this rule ` +
-    "cannot fire yet. If the account is not in the watched accounts in the j7tracker UI, add it there: the feed " +
-    "only carries the accounts j7tracker watches."
+    `j7tracker has not delivered a post from ${whoOf(rule)} since the bot started ${timeAgo(here.startedAt)}, so ` +
+    "this rule cannot fire yet. " +
+    (checked
+      ? "The bot checked with j7tracker: the account is on this login's feed, it just has not posted."
+      : "The bot has not yet checked with j7tracker whether the account is on this login's feed.")
+  );
+}
+
+/** Why a rule shows "not on j7tracker": the server's own reason, and what to do about it. */
+function untrackedTitle(rule: RawRule, reason: string): string {
+  return (
+    `The bot asked j7tracker to add ${whoOf(rule)} to this login's feed and was refused: ${reason} ` +
+    "Until the account is on the feed this rule cannot fire. j7tracker adds accounts other users track for free; " +
+    "a brand new account needs a private slot, earned with deploys made through j7tracker or bought there."
   );
 }
 
@@ -412,11 +427,15 @@ function RulesForm({
                         </>
                       )}
                     </span>
-                    {here && unseenOnFeed(r, seen) && (
+                    {here && untrackedReason(r, here) !== null ? (
+                      <span className="chip chip--untracked" title={untrackedTitle(r, untrackedReason(r, here) ?? "")}>
+                        <AlertIcon /> not on j7tracker
+                      </span>
+                    ) : here && unseenOnFeed(r, seen) ? (
                       <span className="chip chip--unseen" title={unseenTitle(r, here)}>
                         not seen in feed
                       </span>
-                    )}
+                    ) : null}
                     <span className="badge badge--pair">{r.pair || "?"}</span>
                     <span className="rule__keyword muted" title={r.keyword}>
                       {r.keyword ?? ""}
