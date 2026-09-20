@@ -43,6 +43,16 @@ export const PRIVY_API_URL = "https://auth.privy.io";
 export const LONG_APP_ORIGIN = "https://app.long.xyz";
 
 /** Sent on api.long.xyz and Privy calls; Cloudflare blocks Node's default UA. */
+/**
+ * Fetch-metadata headers a browser attaches to an XHR from app.long.xyz. Cloudflare in front of long.xyz started
+ * challenging requests without them on 2026-09-20 (the challenge is an HTML page a script cannot answer, seen as a
+ * 403 with `cf-mitigated: challenge`), so every call sends them next to the UA and Origin. `site` is how the target
+ * relates to app.long.xyz: its own API is same-site, Privy is cross-site.
+ */
+export function fetchMetadata(site: "same-site" | "cross-site"): Record<string, string> {
+  return { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": site };
+}
+
 export const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 

@@ -53,6 +53,24 @@ describe("LongApi", () => {
     });
     expect(body["vesting_recipients"]).toEqual([{ address: "0x0000000000000000000000000000000000000000", amount: 0 }]);
   });
+  it("shapes every request like the web app's own calls so Cloudflare lets it through", async () => {
+    let headers: Record<string, string> | undefined;
+    const fakeFetch: typeof fetch = (_url, init) => {
+      headers = init?.headers as Record<string, string>;
+      return Promise.resolve(new Response(JSON.stringify({ result: { id: 1 } }), { status: 200 }));
+    };
+    const api = new LongApi(fakeFetch);
+    await api.getAsset("0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18");
+    expect(headers).toMatchObject({
+      "x-api-key": expect.stringMatching(/^lxyz_/) as string,
+      "User-Agent": expect.stringContaining("Chrome/") as string,
+      Origin: "https://app.long.xyz",
+      Referer: "https://app.long.xyz/",
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Site": "same-site",
+    });
+  });
   it("surfaces backend error messages", async () => {
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(new Response(JSON.stringify({ message: ["ticker is reserved"] }), { status: 400 }));

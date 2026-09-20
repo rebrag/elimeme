@@ -28,10 +28,12 @@ describe("rules editing", () => {
     expect(view.defaults?.maxPerHour).toBeGreaterThan(0);
     expect(view.defaults?.maxPerDay).toBeGreaterThanOrEqual(view.defaults?.maxPerHour ?? 0);
     expect(view.rules.length).toBeGreaterThan(30);
-    // The rules are edited from the dashboard too, so the test looks for a fixture rule rather than a position.
-    expect(view.rules).toContainEqual(expect.objectContaining({ type: "account", handle: "elonmusk", pair: "TSLA" }));
+    // The rules are edited from the dashboard too (pairs included), so the test looks for a fixture rule rather
+    // than a position or a pair of the day.
+    const elon = view.rules.find((r) => r.type === "account" && r.handle === "elonmusk");
+    expect(elon).toBeDefined();
     expect(view.resolved).toMatchObject({ ok: true });
-    if (view.resolved.ok) expect(view.resolved.ids).toContain("account:elonmusk:TSLA");
+    if (view.resolved.ok) expect(view.resolved.ids).toContain(`account:elonmusk:${elon?.pair}`);
   });
 
   it("changes one value on a flow rule and leaves everything else byte for byte", () => {
@@ -46,9 +48,10 @@ describe("rules editing", () => {
     const after = out.split(eol);
     expect(after.length).toBe(before.length);
     const changed = after.filter((line, i) => line !== before[i]);
-    expect(changed).toEqual([
-      "  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate, cooldownMinutes: 3 }",
-    ]);
+    // The tesla rule is a one-liner; the edit appends the new key inside its braces and touches nothing else.
+    const original = before.find((line) => line.startsWith("  - { type: account, handle: tesla,"));
+    expect(original).toMatch(/ }$/);
+    expect(changed).toEqual([original!.replace(/ }$/, ", cooldownMinutes: 3 }")]);
     expect(out.includes("\r\n")).toBe(eol === "\r\n");
     expect(out).toContain("# ---- Other direct accounts ----");
     expect(out.startsWith("# Watch rules. First match wins")).toBe(true);

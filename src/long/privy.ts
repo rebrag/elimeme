@@ -4,7 +4,14 @@ import { join } from "node:path";
 import type { LocalAccount } from "viem";
 import { SiweMessage } from "siwe";
 import { browserFetch } from "../http.js";
-import { BROWSER_USER_AGENT, LONG_APP_ORIGIN, PRIVY_API_URL, PRIVY_APP_ID, ROBINHOOD_CHAIN_ID } from "./constants.js";
+import {
+  BROWSER_USER_AGENT,
+  fetchMetadata,
+  LONG_APP_ORIGIN,
+  PRIVY_API_URL,
+  PRIVY_APP_ID,
+  ROBINHOOD_CHAIN_ID,
+} from "./constants.js";
 import type { Logger } from "../logger.js";
 
 /**
@@ -90,6 +97,7 @@ export class PrivySession {
       Referer: `${LONG_APP_ORIGIN}/`,
       "Content-Type": "application/json",
       Accept: "application/json",
+      ...fetchMetadata("cross-site"),
       ...extra,
     };
   }

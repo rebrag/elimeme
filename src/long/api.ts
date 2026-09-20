@@ -4,6 +4,7 @@ import { BuilderFeesSchema, LongAssetSchema, type BuilderFees, type LongAsset } 
 import { BestQuoteSchema, type BestQuote, type BestQuoteRequest } from "./swaps.js";
 import {
   BROWSER_USER_AGENT,
+  fetchMetadata,
   LAUNCH_FACTORY_ADDRESS,
   LONG_API_KEY,
   LONG_API_URL,
@@ -65,8 +66,8 @@ export class LongApi {
   ) {}
 
   /**
-   * api.long.xyz sits behind Cloudflare bot protection that 403s Node's default
-   * user agent; a browser UA plus the app origin is enough to be let through.
+   * api.long.xyz sits behind Cloudflare bot protection that 403s anything not shaped like the web app's own calls:
+   * a browser UA, the app origin and, since 2026-09-20, the fetch-metadata headers (see `fetchMetadata`).
    */
   private headers(extra: Record<string, string> = {}): Record<string, string> {
     return {
@@ -75,6 +76,7 @@ export class LongApi {
       Accept: "application/json, text/plain, */*",
       Origin: LONG_APP_ORIGIN,
       Referer: `${LONG_APP_ORIGIN}/`,
+      ...fetchMetadata("same-site"),
       ...extra,
     };
   }
