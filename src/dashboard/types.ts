@@ -333,6 +333,12 @@ export interface InstanceRecord {
     connectedAt: string | null;
     lastEventAt: string | null;
     lastTweetAt: string | null;
+    /**
+     * Author handles the feed has delivered since the bot started, backlog and live posts alike, lower-cased and
+     * sorted. j7tracker only carries the accounts it watches, so a rule whose handle is missing here cannot fire
+     * until that account is added to the watched accounts in the j7tracker UI. Resets with the process.
+     */
+    handles: string[];
   };
   inFlight: number;
   /** The last tweets the feed delivered, newest first, capped by the bot (FEED_RECENT_LIMIT in runtime/status.ts). */

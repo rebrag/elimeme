@@ -241,6 +241,7 @@ async function main(): Promise<void> {
   feed.on("disconnected", () => status.feedConnected(false));
   feed.on("backlog", (tweets: TweetEvent[]) => {
     for (const t of tweets) app.store.markSeen(t.id);
+    status.backlogSeen(tweets);
     log.info({ count: tweets.length }, "marked backlog tweets as seen");
   });
   feed.on("tweet", (tweet: TweetEvent) => {

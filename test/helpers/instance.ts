@@ -24,7 +24,7 @@ export function record(over: Partial<InstanceRecord>): InstanceRecord {
     reuseMissPolicy: "skip",
     settings: { revision: 0, appliedAt: null, error: null, liveRefused: null },
     rules: { file: "C:/repo/rules.yaml", mtimeMs: null, count: 0, valid: true, error: null, loadedAt: null },
-    feed: { connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null },
+    feed: { connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null, handles: [] },
     inFlight: 0,
     recentTweets: [],
     checks: [],

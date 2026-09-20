@@ -46,7 +46,14 @@ export class BotStatus {
   reuseMissPolicy: InstanceRecord["reuseMissPolicy"] = "fallback";
   settings: InstanceRecord["settings"] = { revision: 0, appliedAt: null, error: null, liveRefused: null };
   rules: InstanceRecord["rules"];
-  feed: InstanceRecord["feed"] = { connected: false, connectedAt: null, lastEventAt: null, lastTweetAt: null };
+  feed: Omit<InstanceRecord["feed"], "handles"> = {
+    connected: false,
+    connectedAt: null,
+    lastEventAt: null,
+    lastTweetAt: null,
+  };
+  /** Every author the feed has delivered, backlog included; published sorted so the record is stable. */
+  private readonly handles = new Set<string>();
   inFlight = 0;
   /** Newest first. */
   recentTweets: FeedTweet[] = [];
@@ -104,10 +111,20 @@ export class BotStatus {
     this.feed = { ...this.feed, connected, connectedAt: connected ? at : this.feed.connectedAt, lastEventAt: at };
   }
 
+  /**
+   * The history the feed sends right after connect. Those posts never launch and stay out of the recent list,
+   * but their authors prove which accounts j7tracker carries.
+   */
+  backlogSeen(tweets: readonly TweetEvent[]): void {
+    this.feed = { ...this.feed, lastEventAt: this.stamp() };
+    for (const t of tweets) this.handles.add(t.authorHandle.toLowerCase());
+  }
+
   /** A tweet came off the feed: it joins the recent list as unmatched until `tweetOutcome` says otherwise. */
   tweetSeen(tweet: TweetEvent): void {
     const at = this.stamp();
     this.feed = { ...this.feed, lastEventAt: at, lastTweetAt: at };
+    this.handles.add(tweet.authorHandle.toLowerCase());
     const entry: FeedTweet = {
       id: tweet.id,
       url: tweet.url,
@@ -171,7 +188,7 @@ export class BotStatus {
       reuseMissPolicy: this.reuseMissPolicy,
       settings: { ...this.settings },
       rules: { ...this.rules },
-      feed: { ...this.feed },
+      feed: { ...this.feed, handles: [...this.handles].sort() },
       inFlight: this.inFlight,
       recentTweets: this.recentTweets.map((t) => ({
         ...t,

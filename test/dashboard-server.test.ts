@@ -119,7 +119,15 @@ function build(opts: { envLive?: boolean; here?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "elimeme-server-"));
   const rulesFile = join(dir, "rules.yaml");
   writeFileSync(rulesFile, RULES, "utf8");
-  const instance = { ...record({ pid: 55, stateDir: dir }), stale: false, here: true };
+  const instance = {
+    ...record({
+      pid: 55,
+      stateDir: dir,
+      feed: { connected: true, connectedAt: "now", lastEventAt: "now", lastTweetAt: null, handles: ["tesla"] },
+    }),
+    stale: false,
+    here: true,
+  };
   const overview: BotOverview = {
     dashboard: {
       pid: 1,
@@ -332,6 +340,7 @@ describe("dashboard API", () => {
     expect((await app.request("/api/bot/instances/zero", { method: "DELETE", headers: guarded })).status).toBe(400);
     const overview = (await (await app.request("/api/bot")).json()) as BotOverview;
     expect(overview.here?.pid).toBe(55);
+    expect(overview.here?.feed.handles).toEqual(["tesla"]);
     const log = (await (await app.request("/api/bot/log?pid=55&lines=2")).json()) as { lines: string[] };
     expect(log.lines).toEqual(["a", "b"]);
     expect(bots.logTail).toHaveBeenCalledWith(55, 2);

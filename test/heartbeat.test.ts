@@ -76,6 +76,7 @@ describe("heartbeat", () => {
     expect(rec?.feed.lastTweetAt).not.toBeNull();
     expect(rec?.recentTweets).toHaveLength(1);
     expect(rec?.recentTweets[0]).toMatchObject({ id: "1", authorHandle: "alice", outcome: "unmatched" });
+    expect(rec?.feed.handles).toEqual(["alice"]);
 
     await writeControl(dir, 4242, { action: "stop", requestedAt: "now", by: "dashboard", drainTimeoutMs: 10 });
     await hb.tick();
@@ -168,6 +169,24 @@ describe("heartbeat", () => {
       parent: { url: "https://x.com/bob/status/0", authorHandle: "bob", authorName: "Bob", text: "" },
     });
     expect(snap.feed.lastTweetAt).toBe("2026-09-19T10:00:00.000Z");
+  });
+
+  it("publishes every author the feed delivered, backlog included, lower-cased, deduplicated and sorted", () => {
+    const status = new BotStatus(identity, () => new Date("2026-09-19T10:00:00.000Z"));
+    expect(status.snapshot().feed.handles).toEqual([]);
+    status.backlogSeen([tweet("1", { authorHandle: "Tesla" }), tweet("2", { authorHandle: "nvidia" })]);
+    const afterBacklog = status.snapshot();
+    expect(afterBacklog.feed.handles).toEqual(["nvidia", "tesla"]);
+    // History is not a tweet the bot acted on: it leaves the recent list alone and does not count as a tweet.
+    expect(afterBacklog.recentTweets).toEqual([]);
+    expect(afterBacklog.feed.lastTweetAt).toBeNull();
+    expect(afterBacklog.feed.lastEventAt).toBe("2026-09-19T10:00:00.000Z");
+    status.tweetSeen(tweet("3", { authorHandle: "alice" }));
+    status.tweetSeen(tweet("4", { authorHandle: "TESLA" }));
+    expect(status.snapshot().feed.handles).toEqual(["alice", "nvidia", "tesla"]);
+    // The published list is a copy: the next snapshot is unaffected by what a reader does with it.
+    status.snapshot().feed.handles.push("mallory");
+    expect(status.snapshot().feed.handles).toEqual(["alice", "nvidia", "tesla"]);
   });
 
   it("caps the recent list, drops a repeated id, and clips long text", () => {

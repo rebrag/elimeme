@@ -67,7 +67,26 @@ describe("instance registry", () => {
     expect(read?.phase).toBe("running");
     expect(read?.build.packageVersion).toBe("0.0.0");
     expect(read?.feed.connected).toBe(false);
+    expect(read?.feed.handles).toEqual([]);
     expect(read?.recentTweets).toEqual([]);
+  });
+
+  it("keeps the feed facts of a record whose handle list it cannot read", async () => {
+    const at = new Date().toISOString();
+    await writeFile(
+      instanceFile(dir, 12),
+      JSON.stringify({
+        pid: 12,
+        startedAt: at,
+        heartbeatAt: at,
+        cwd: "x",
+        stateDir: "y",
+        feed: { connected: true, connectedAt: at, lastEventAt: at, lastTweetAt: null, handles: "tesla" },
+      }),
+      "utf8",
+    );
+    const read = await readInstance(dir, 12);
+    expect(read?.feed).toMatchObject({ connected: true, connectedAt: at, handles: [] });
   });
 
   it("carries recent tweets through, filling in what an older record lacks", async () => {

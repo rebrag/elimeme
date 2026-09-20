@@ -186,6 +186,7 @@ describe("BotService", () => {
         cwd: join(home, "elsewhere"),
         rulesFile: join(home, "elsewhere", "rules.yaml"),
         build: { ...build, sha: "b".repeat(40), shortSha: "bbbbbbb" },
+        feed: { connected: true, connectedAt: "now", lastEventAt: "now", lastTweetAt: null, handles: ["tesla"] },
       }),
     );
     alive.add(9);
@@ -201,6 +202,8 @@ describe("BotService", () => {
     const service = new BotService(deps);
     const overview = await service.overview();
     expect(overview.here?.pid).toBe(500);
+    // The feed facts, the handle list included, reach the dashboard as the bot published them.
+    expect(overview.here?.feed).toMatchObject({ connected: true, handles: ["tesla"] });
     expect(overview.instances.map((i) => i.pid)).toEqual([500, 9, 10]);
     expect(overview.warnings.map((w) => w.code).sort()).toEqual(["build", "cwd", "live-conflict", "rules"]);
     expect(overview.dashboard).toMatchObject({ cwd, envLive: false, build });
