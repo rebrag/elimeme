@@ -16,8 +16,8 @@
   --down-dim: rgba(255, 107, 122, 0.14);
   --warn: #f5b942;
   --warn-dim: rgba(245, 185, 66, 0.14);
-  --radius: 12px;
-  --radius-sm: 8px;
+  --radius: 8px;
+  --radius-sm: 6px;
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -32,8 +32,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -65,90 +65,310 @@ button {
 
 .mono {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 .muted {
   color: var(--muted);
 }
 
-.page {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 32px 24px 64px;
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
+/*
+ * Shell: the page itself never scrolls. Top bar, alert strip, content and bottom bar share the viewport, and
+ * every region that can outgrow its slot scrolls on its own. `minmax(0, 1fr)` rather than `1fr` on every track,
+ * and `min-height: 0` on every flex or grid child, are what stop content from pushing the shell taller.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
 }
 
-/* Summary */
-
-.summary {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+body {
+  overflow: hidden;
 }
 
-.summary__top {
+[hidden] {
+  display: none !important;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr); /* never let a wide bar stretch the shell past the viewport */
+  height: 100vh;
+  height: 100dvh;
+  min-width: 0;
+}
+
+.app__alert .banner {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+}
+
+.app__content {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px;
+}
+
+/* One panel at a time on a phone; the four together on a wide screen. Keep the breakpoint in step with lib/views.ts. */
+.quad {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .quad {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.view {
+  min-height: 0;
+  overflow: auto;
+}
+
+.view--history {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Top bar */
+
+.topbar {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
 
-.summary__title {
-  font-size: 22px;
+.topbar__left,
+.topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topbar__brand {
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
 }
 
-.summary__wallet {
+.topbar__wallet {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 4px;
   color: var(--muted);
+  white-space: nowrap;
 }
 
-.summary__chain {
-  margin-left: 6px;
-  padding: 2px 8px;
+.topbar__chain {
+  margin-left: 2px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.topbar__updated {
+  color: var(--faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.topbar__divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  margin: 0 2px;
+}
+
+/* Bottom bar */
+
+.bottomnav {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 8px calc(3px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.bottomnav__btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.bottomnav__btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.bottomnav__btn[aria-current="page"] {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+}
+
+.bottomnav__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Six items must share a phone's width: icon over label, every button the same share of the bar. */
+@media (max-width: 640px) {
+  .bottomnav__btn {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px 2px;
+    font-size: 10.5px;
+  }
+
+  .bottomnav__btn span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Panels: a fixed header over a body that scrolls */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.panel__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.panel__hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
-.summary__actions {
+.panel__actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.summary__updated {
-  color: var(--faint);
-  font-size: 12.5px;
+/* The body's width, not the viewport's, decides how its contents lay out (see the @container rules). */
+.panel__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  container-type: inline-size;
 }
 
-/* Hero tile spans two rows on the left; six regular tiles fill a 3 x 2 block beside it. */
+.panel__body--fill {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel__body--fill > .logtail,
+.panel__body--fill > .rules {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.panel__body .empty {
+  padding: 24px 12px;
+}
+
+/* Summary tiles: the hero spans two rows on the left; six regular tiles fill a 3 x 2 block beside it. */
 .summary__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
   grid-auto-rows: 1fr;
-  gap: 12px;
+  gap: 6px;
+}
+
+@container (max-width: 440px) {
+  .summary__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: auto;
+  }
+
+  .stat--hero {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 300px) {
+  .summary__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .stat {
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -160,17 +380,17 @@ button {
 }
 
 .stat__label {
-  font-size: 12px;
+  font-size: 10.5px;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .stat__value {
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.15;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,7 +398,7 @@ button {
 }
 
 .stat--hero .stat__value {
-  font-size: 34px;
+  font-size: 26px;
 }
 
 .stat--up .stat__value {
@@ -194,7 +414,7 @@ button {
 }
 
 .stat__sub {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -207,14 +427,6 @@ button {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: -16px;
 }
 
 /* Sort control */
@@ -239,10 +451,11 @@ button {
   background-color: var(--surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a97a8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 10px center;
+  background-position: right 8px center;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 6px 30px 6px 10px;
+  padding: 3px 26px 3px 8px;
+  font-size: 12px;
   cursor: pointer;
   transition:
     border-color 150ms ease,
@@ -520,23 +733,17 @@ button {
   }
 }
 
-.section-head h2 {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
 }
 
 .token-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px;
+  gap: 8px;
+  padding: 10px;
   transition:
     border-color 150ms ease,
     transform 150ms ease;
@@ -549,14 +756,14 @@ button {
 .token-card__head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: 8px;
   align-items: start;
 }
 
 .token-image {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   object-fit: cover;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -708,18 +915,18 @@ button {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .token-card__ticker-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .token-card__ticker {
-  font-size: 17px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -727,6 +934,7 @@ button {
 
 .token-card__name {
   color: var(--text);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -734,7 +942,7 @@ button {
 
 .token-card__meta {
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -756,15 +964,16 @@ button {
 }
 
 .token-card__price-value {
+  font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .token-card__change {
-  font-size: 12px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  border-radius: 6px;
+  padding: 0 5px;
+  border-radius: 5px;
 }
 
 .token-card__change--up {
@@ -785,9 +994,9 @@ button {
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1.4;
@@ -828,15 +1037,16 @@ button {
 .stats-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .stats-row dt {
-  font-size: 11.5px;
+  font-size: 10.5px;
   color: var(--faint);
 }
 
 .stats-row dd {
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -850,8 +1060,8 @@ button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -860,7 +1070,7 @@ button {
 .fees__cols {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -871,12 +1081,12 @@ button {
 }
 
 .fees__label {
-  font-size: 11.5px;
+  font-size: 10.5px;
   color: var(--faint);
 }
 
 .fees__value {
-  font-size: 18px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -888,7 +1098,7 @@ button {
 
 .fees__raw {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.35;
   color: var(--faint);
   white-space: nowrap;
@@ -906,7 +1116,7 @@ button {
 
 .claim__tx,
 .claim__error {
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .claim__tx {
@@ -926,10 +1136,11 @@ button {
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
+  gap: 5px;
+  padding: 4px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition:
@@ -972,8 +1183,8 @@ button {
 }
 
 .btn--sm {
-  padding: 5px 12px;
-  font-size: 13px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .btn--ghost {
@@ -991,9 +1202,9 @@ button {
 .icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -1037,22 +1248,22 @@ button {
 .token-card__foot {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .token-links {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 4px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   border: 1px solid var(--border);
   background: transparent;
@@ -1084,20 +1295,20 @@ button {
 /* History */
 
 .history {
-  padding: 16px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
 }
 
 .history__title {
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .history__error {
   color: var(--down);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .table-wrap {
@@ -1107,20 +1318,20 @@ button {
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .table th {
   text-align: left;
   font-weight: 500;
   color: var(--faint);
-  font-size: 12px;
-  padding: 6px 8px;
+  font-size: 11px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--border);
 }
 
 .table td {
-  padding: 8px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -1155,38 +1366,50 @@ button {
 
 .modal__dialog {
   width: min(880px, 100%);
-  max-height: calc(100vh - 48px);
-  overflow: auto;
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
   border-color: var(--border-strong);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
   animation: rise 160ms ease;
+  outline: none;
 }
 
-.convert {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.convert__head {
+.modal__head {
+  flex: none;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
 }
 
-.convert__title {
-  font-size: 18px;
+.modal__title {
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.convert__intro {
-  margin-top: 6px;
+.modal__intro {
+  margin-top: 4px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   max-width: 62ch;
+}
+
+/* The header stays put; only the body scrolls. Its width drives the @container rules, as in a panel. */
+.modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+
+.convert__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .convert__empty {
@@ -1290,10 +1513,10 @@ button {
 .banner {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .banner--error {
@@ -1304,13 +1527,14 @@ button {
 
 .empty {
   text-align: center;
-  padding: 64px 16px;
+  padding: 40px 16px;
   color: var(--muted);
 }
 
 .empty h2 {
   color: var(--text);
-  margin-bottom: 8px;
+  font-size: 15px;
+  margin-bottom: 4px;
 }
 
 .skeleton-card {
@@ -1344,26 +1568,36 @@ button {
   }
 }
 
-@media (max-width: 1100px) {
-  .summary__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: auto;
-  }
-
-  .stat--hero {
-    grid-row: auto;
-    grid-column: span 2;
-  }
-}
-
 @media (max-width: 640px) {
-  .page {
-    padding: 20px 14px 48px;
-    gap: 24px;
+  .topbar {
+    padding: 8px 10px;
+    gap: 8px;
   }
 
-  .grid {
-    grid-template-columns: 1fr;
+  .topbar__left,
+  .topbar__right {
+    gap: 6px;
+  }
+
+  .topbar__brand {
+    font-size: 16px;
+  }
+
+  /* The address stays (with copy); the explorer link is on every token card and the chain never changes. */
+  .topbar__updated,
+  .topbar__chain,
+  .topbar__label,
+  .topbar__divider,
+  .topbar__wallet a {
+    display: none;
+  }
+
+  .app__content {
+    padding: 8px;
+  }
+
+  .panel__body {
+    padding: 12px;
   }
 
   .fees {
@@ -1384,10 +1618,7 @@ button {
   }
 
   .modal__dialog {
-    max-height: calc(100vh - 24px);
-  }
-
-  .convert {
+    max-height: calc(100dvh - 24px);
     padding: 16px;
   }
 
@@ -1434,49 +1665,27 @@ button {
 
 /* Bot panel: status, version, controls */
 
-.bot {
-  padding: 20px 24px;
+.bot > .panel__body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.bot__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.bot__title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.bot__title h2 {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  gap: 6px;
 }
 
 .bot__busy {
-  font-size: 12.5px;
+  font-size: 11.5px;
 }
 
 .bot__actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .badge--state {
-  gap: 6px;
-  font-size: 12px;
-  padding: 3px 10px;
+  gap: 5px;
+  font-size: 11px;
+  padding: 1px 8px;
 }
 
 .badge--state-running {
@@ -1560,15 +1769,29 @@ button {
 }
 
 .bot__facts {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 24px;
+  gap: 4px 12px;
+}
+
+/* Fewer columns as the panel narrows; these must follow the rule above to win at equal specificity. */
+@container (max-width: 480px) {
+  .bot__facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 400px) {
+  .bot__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .fact {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -1577,7 +1800,7 @@ button {
 }
 
 .fact dt {
-  font-size: 11.5px;
+  font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--faint);
@@ -1586,8 +1809,9 @@ button {
 .fact dd {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 13px;
+  gap: 1px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .fact__line {
@@ -1597,7 +1821,7 @@ button {
 
 .fact__k {
   display: inline-block;
-  width: 78px;
+  width: 66px;
   color: var(--muted);
 }
 
@@ -1618,15 +1842,26 @@ button {
 
 /* Feed: the tweets the bot picked up, newest first */
 
-.bot__feed dd {
-  gap: 8px;
+/* Takes the height the facts leave; below two rows the panel body scrolls instead, so the list stays usable. */
+.bot__feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bot__feed-status {
+  flex: none;
+  font-size: 12px;
 }
 
 .feed {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 320px;
+  flex: 1 1 auto;
+  min-height: 48px;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg);
@@ -1636,9 +1871,9 @@ button {
 
 .feed__empty {
   margin: 0;
-  padding: 16px;
+  padding: 12px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: 12px;
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
 }
@@ -1654,12 +1889,12 @@ button {
 .feed__link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 7px 12px;
+  padding: 3px 8px;
   color: inherit;
   text-decoration: none;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.3;
   transition: background-color 120ms ease;
 }
@@ -1672,7 +1907,7 @@ button {
 
 .feed__who {
   flex: none;
-  max-width: 220px;
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1748,7 +1983,8 @@ button {
 
 .feed__age {
   flex: none;
-  min-width: 56px;
+  min-width: 46px;
+  font-size: 11px;
   text-align: right;
   color: var(--faint);
   font-variant-numeric: tabular-nums;
@@ -1807,67 +2043,12 @@ button {
   justify-content: flex-end;
 }
 
-/* Collapsible configuration blocks */
-
-.ops {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ops__block {
-  padding: 0;
-}
-
-.ops__summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 20px;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.ops__summary::-webkit-details-marker {
-  display: none;
-}
-
-.ops__summary::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: rotate(-45deg);
-  transition: transform 150ms ease;
-  flex-shrink: 0;
-}
-
-.ops__block[open] > .ops__summary::before {
-  transform: rotate(45deg);
-}
-
-.ops__title {
-  font-weight: 600;
-}
-
-.ops__hint {
-  font-size: 12.5px;
-}
-
-.ops__body {
-  padding: 4px 20px 20px;
-  border-top: 1px solid var(--border);
-  padding-top: 16px;
-}
-
 /* Form primitives */
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
   border: 0;
   padding: 0;
@@ -1881,17 +2062,17 @@ button {
 .field--row {
   flex-direction: row;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 10px;
   align-items: center;
 }
 
 .field__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
 .field__hint {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--faint);
 }
 
@@ -1899,12 +2080,12 @@ button {
 .select,
 .textarea {
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text);
   background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: 4px 8px;
   transition:
     border-color 150ms ease,
     background-color 150ms ease;
@@ -1928,8 +2109,8 @@ button {
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a97a8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 10px center;
-  padding-right: 30px;
+  background-position: right 8px center;
+  padding-right: 26px;
   cursor: pointer;
 }
 
@@ -1943,8 +2124,8 @@ button {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1961,8 +2142,8 @@ button {
 }
 
 .segmented__option {
-  padding: 7px 16px;
-  font-size: 13px;
+  padding: 4px 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
   cursor: pointer;
@@ -2003,24 +2184,24 @@ button {
 .settings {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .settings__status {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 13px;
+  gap: 1px;
+  font-size: 12px;
 }
 
 .settings__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 20px;
+  gap: 10px 16px;
 }
 
 .settings__arm {
-  margin-top: 8px;
+  margin-top: 4px;
   cursor: pointer;
 }
 
@@ -2032,7 +2213,7 @@ button {
 .settings__foot {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -2046,59 +2227,91 @@ button {
 
 /* Rules */
 
+/* Status, actions and defaults stay put; the list (or the raw YAML) takes the rest and scrolls. */
 .rules {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
 .rules__status {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .rules__status .fact__bad {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.rules__saved,
+.rules__hint {
+  flex: 1 1 0;
+  min-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rules__hint {
+  font-size: 11.5px;
 }
 
 .rules__mode {
   margin-left: auto;
   display: flex;
-  gap: 6px;
+  gap: 4px;
+}
+
+.rules > .settings__foot,
+.rules > .banner,
+.rules__defaults {
+  flex: none;
 }
 
 .rules__defaults {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 14px;
+  padding: 5px 10px;
 }
 
 .rules__defaults > summary {
   cursor: pointer;
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--muted);
 }
 
 .rules__defaults[open] > summary {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+.rules > .textarea {
+  flex: 1 1 auto;
+  min-height: 160px;
+  resize: none;
 }
 
 .rules__list {
+  flex: 1 1 auto;
+  min-height: 76px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding: 0;
   margin: 0;
   list-style: none;
 }
 
 .rule {
+  flex: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
@@ -2111,20 +2324,20 @@ button {
 .rule__row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 4px 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .rule__pos {
-  width: 22px;
+  width: 20px;
   color: var(--faint);
   text-align: right;
 }
 
 .rule__who {
-  min-width: 140px;
+  min-width: 120px;
 }
 
 .rule__keyword {
@@ -2137,20 +2350,20 @@ button {
 
 .rule__cooldowns {
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .rule__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   margin-left: auto;
 }
 
 .rule__fields {
-  padding: 4px 14px 14px;
+  padding: 4px 10px 10px;
   border-top: 1px solid var(--border);
-  padding-top: 14px;
+  padding-top: 10px;
 }
 
 .chip--off {
@@ -2163,13 +2376,13 @@ button {
 .logtail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .logtail__bar {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -2181,17 +2394,19 @@ button {
   white-space: nowrap;
 }
 
+/* Fills whatever is left of the Log view; the inline failure tail below keeps its own cap. */
 .log {
   margin: 0;
-  padding: 12px 14px;
-  max-height: 360px;
+  padding: 8px 10px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--muted);
@@ -2236,14 +2451,13 @@ button {
 
 .explainer {
   margin: 0;
-  padding-left: 22px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  font-size: 13.5px;
-  line-height: 1.55;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--muted);
-  max-width: 900px;
 }
 
 .explainer b {
@@ -2251,18 +2465,7 @@ button {
   font-weight: 600;
 }
 
-@media (max-width: 1100px) {
-  .bot__facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 640px) {
-  .bot {
-    padding: 16px;
-  }
-
-  .bot__facts,
   .settings__grid {
     grid-template-columns: 1fr;
   }
@@ -2296,8 +2499,8 @@ button {
 .cost {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid rgba(245, 185, 66, 0.25);
   border-radius: var(--radius-sm);
   background: var(--warn-dim);

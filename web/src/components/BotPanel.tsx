@@ -5,6 +5,7 @@ import { useNow } from "../hooks/useNow.js";
 import { describeBuild, formatDuration, timeAgo } from "../lib/format.js";
 import { FeedList } from "./FeedList.js";
 import { AlertIcon, CloseIcon, RefreshIcon } from "./Icons.js";
+import { Panel } from "./Panel.js";
 
 type RunState = "running" | "starting" | "stopping" | "stopped" | "stale";
 
@@ -47,9 +48,11 @@ interface Props {
   bot: BotState;
   /** API-credit estimate for the settings on this state directory, or null while they load. */
   estimate: LaunchEstimate | null;
+  /** Off screen but mounted, so nothing here is lost while another view is up. */
+  hidden?: boolean;
 }
 
-export function BotPanel({ bot, estimate }: Props) {
+export function BotPanel({ bot, estimate, hidden = false }: Props) {
   const data = bot.data;
   const here = data?.here ?? null;
   const state = runState(here, bot.busy);
@@ -60,10 +63,12 @@ export function BotPanel({ bot, estimate }: Props) {
   const disabled = bot.busy !== null;
 
   return (
-    <section className="card bot" aria-labelledby="bot-title">
-      <div className="bot__head">
-        <div className="bot__title">
-          <h2 id="bot-title">Bot</h2>
+    <Panel
+      title="Bot"
+      className="bot"
+      hidden={hidden}
+      hint={
+        <>
           <span className={`badge badge--state badge--state-${state}`}>
             {state === "starting" || state === "stopping" ? <span className="spinner" aria-hidden="true" /> : null}
             {STATE_COPY[state]}
@@ -72,8 +77,10 @@ export function BotPanel({ bot, estimate }: Props) {
           {bot.busy && bot.busy !== "start" && bot.busy !== "restart" && (
             <span className="muted bot__busy">{bot.busy}…</span>
           )}
-        </div>
-        <div className="bot__actions">
+        </>
+      }
+      actions={
+        <>
           <button
             className="icon-btn"
             onClick={() => void bot.refresh()}
@@ -139,9 +146,9 @@ export function BotPanel({ bot, estimate }: Props) {
               Forget
             </button>
           )}
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {bot.error && !data && (
         <div className="banner banner--error" role="alert">
           <AlertIcon />
@@ -297,32 +304,6 @@ export function BotPanel({ bot, estimate }: Props) {
                     )}
                   </dd>
                 </div>
-                <div className="fact fact--wide bot__feed">
-                  <dt>Feed</dt>
-                  <dd>
-                    <span className="fact__line">
-                      {here.feed.connected ? (
-                        <span className="fact__ok">connected</span>
-                      ) : (
-                        <span className="fact__bad">disconnected</span>
-                      )}
-                      {here.feed.lastTweetAt
-                        ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}`
-                        : " · no tweets yet"}
-                      {here.inFlight > 0
-                        ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight`
-                        : ""}
-                      {here.recentTweets.length > 0 ? (
-                        <span className="muted">
-                          {" "}
-                          · last {here.recentTweets.length} tweet{here.recentTweets.length === 1 ? "" : "s"}, hover one
-                          for the post
-                        </span>
-                      ) : null}
-                    </span>
-                    <FeedList tweets={here.recentTweets} now={now} />
-                  </dd>
-                </div>
                 {here.lastError && (
                   <div className="fact fact--wide">
                     <dt>Last error</dt>
@@ -336,6 +317,26 @@ export function BotPanel({ bot, estimate }: Props) {
               </>
             )}
           </dl>
+
+          {/* The feed takes whatever height the facts leave, so it is the one thing in this panel that scrolls. */}
+          {here && (
+            <section className="bot__feed" aria-label="Feed">
+              <p className="bot__feed-status">
+                <span className="fact__k">Feed</span>
+                {here.feed.connected ? (
+                  <span className="fact__ok">connected</span>
+                ) : (
+                  <span className="fact__bad">disconnected</span>
+                )}
+                {here.feed.lastTweetAt ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}` : " · no tweets yet"}
+                {here.inFlight > 0 ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight` : ""}
+                {here.recentTweets.length > 0 ? (
+                  <span className="muted"> · last {here.recentTweets.length}, hover one for the post</span>
+                ) : null}
+              </p>
+              <FeedList tweets={here.recentTweets} now={now} />
+            </section>
+          )}
 
           {others.length > 0 && (
             <div className="bot__others">
@@ -406,6 +407,6 @@ export function BotPanel({ bot, estimate }: Props) {
           )}
         </>
       )}
-    </section>
+    </Panel>
   );
 }

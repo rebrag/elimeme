@@ -150,11 +150,8 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
             <AlertIcon /> The file does not load, so the bot keeps its previous rules: {view.resolved.error}
           </span>
         )}
-        <span className="muted">
-          saved {timeAgo(new Date(view.mtimeMs).toISOString())} ·{" "}
-          <span className="mono" title={view.file}>
-            {view.file}
-          </span>
+        <span className="muted rules__saved" title={view.file}>
+          saved {timeAgo(new Date(view.mtimeMs).toISOString())} · <span className="mono">{view.file}</span>
         </span>
         <div className="rules__mode">
           <button
@@ -195,7 +192,10 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
             + Add rule
           </button>
         )}
-        <span className="muted">
+        <span
+          className="muted rules__hint"
+          title="First match wins: the order here is the priority. Saves are validated before they touch the file."
+        >
           First match wins: the order here is the priority. Saves are validated before they touch the file.
         </span>
       </div>
@@ -223,7 +223,6 @@ function RulesForm({ view, rules, settings }: Props & { view: RulesView }) {
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
           spellCheck={false}
-          rows={24}
           aria-label="rules.yaml"
         />
       ) : (

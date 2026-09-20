@@ -3,7 +3,8 @@ import type { Portfolio, SwapQuoteView, SwapRecord } from "../../../src/dashboar
 import { api } from "../api/client.js";
 import type { SwapsState } from "../hooks/useSwaps.js";
 import { formatEth, formatUnits, formatUsd, weiToUsd } from "../lib/format.js";
-import { CheckIcon, CloseIcon, RefreshIcon } from "./Icons.js";
+import { CheckIcon, RefreshIcon } from "./Icons.js";
+import { Modal } from "./Modal.js";
 
 interface Props {
   portfolio: Portfolio;
@@ -161,19 +162,6 @@ export function ConvertPanel({ portfolio, swaps, openedAt, explorerBase, onClose
   const quoteFor = (h: Holding): QuoteState => quotes.get(`${holdingKey(h)}:${generation}`) ?? { status: "loading" };
   const quoting = idle.some((h) => quoteFor(h).status === "loading");
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
-    };
-  }, [onClose]);
-
   const sell = useCallback(
     async (h: Holding) => {
       setSellError((prev) => {
@@ -209,24 +197,19 @@ export function ConvertPanel({ portfolio, swaps, openedAt, explorerBase, onClose
   };
 
   return (
-    <div className="modal" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="card modal__dialog convert" role="dialog" aria-modal="true" aria-labelledby="convert-title">
-        <header className="convert__head">
-          <div>
-            <h2 id="convert-title" className="convert__title">
-              Convert holdings to ETH
-            </h2>
-            <p className="convert__intro">
-              Sells the coins and stock tokens the wallet holds from launches and claims. ETH pays for every launch, so
-              this is what funds the next ones. Routed by long.xyz through Relay, Rialto or 0x at 1% slippage, widened
-              in steps to at most 5% when a pool pays less than its quote.
-            </p>
-          </div>
-          <button className="icon-btn" onClick={onClose} title="Close" aria-label="Close">
-            <CloseIcon />
-          </button>
-        </header>
-
+    <Modal
+      title="Convert holdings to ETH"
+      className="convert"
+      onClose={onClose}
+      intro={
+        <p className="modal__intro">
+          Sells the coins and stock tokens the wallet holds from launches and claims. ETH pays for every launch, so this
+          is what funds the next ones. Routed by long.xyz through Relay, Rialto or 0x at 1% slippage, widened in steps
+          to at most 5% when a pool pays less than its quote.
+        </p>
+      }
+    >
+      <div className="convert__body">
         {rows.length === 0 ? (
           <p className="convert__empty">Nothing to convert: the wallet holds no tokens from its launches.</p>
         ) : (
@@ -362,7 +345,7 @@ export function ConvertPanel({ portfolio, swaps, openedAt, explorerBase, onClose
             </button>
           </div>
         </footer>
-      </section>
-    </div>
+      </div>
+    </Modal>
   );
 }

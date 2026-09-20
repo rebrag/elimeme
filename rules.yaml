@@ -28,7 +28,7 @@ defaults:
   includeRetweets: false
   includeQuotes: false
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
-  maxPerHour: 15
+  maxPerHour: 60
   maxPerDay: 200
 
 rules:
@@ -51,7 +51,7 @@ rules:
   # tweet's key word and the picture is drawn fresh to match it.
   - type: account
     handle: natan_benish
-    pair: ANTHROPICx1L
+    pair: AI
     keyword: wise AI assistant orb
     includeReplies: true
     includeQuotes: true

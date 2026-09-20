@@ -3,25 +3,30 @@ import { estimateLaunch } from "../../src/config/pricing.js";
 import type { ClaimRecord } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
 import { BotPanel } from "./components/BotPanel.js";
+import { BottomNav } from "./components/BottomNav.js";
 import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { HowItWorks } from "./components/HowItWorks.js";
 import { LogTail } from "./components/LogTail.js";
-import { OpsBlock } from "./components/OpsBlock.js";
+import { Modal } from "./components/Modal.js";
+import { Panel } from "./components/Panel.js";
 import { RulesEditor } from "./components/RulesEditor.js";
 import { SettingsPanel } from "./components/SettingsPanel.js";
 import { SortControl } from "./components/SortControl.js";
-import { SummaryHeader } from "./components/SummaryHeader.js";
+import { SummaryStats } from "./components/SummaryStats.js";
 import { SwapHistory } from "./components/SwapHistory.js";
 import { TokenCard } from "./components/TokenCard.js";
+import { TopBar } from "./components/TopBar.js";
 import { useBot } from "./hooks/useBot.js";
+import { useMediaQuery } from "./hooks/useMediaQuery.js";
 import { usePortfolio } from "./hooks/usePortfolio.js";
 import { useRules } from "./hooks/useRules.js";
 import { useSettings } from "./hooks/useSettings.js";
 import { useSwaps } from "./hooks/useSwaps.js";
 import { rulesCostInput } from "./lib/costs.js";
 import { DEFAULT_DIRECTION, isSortKey, sortTokens, type SortDirection, type SortKey } from "./lib/sort.js";
+import { DESKTOP_QUERY, effectiveView, isQuadrant, loadView, saveView, type Quadrant, type View } from "./lib/views.js";
 
 const EXPLORER = "https://robinhoodchain.blockscout.com";
 const SORT_STORAGE_KEY = "elimeme.dashboard.sort";
@@ -69,18 +74,35 @@ function SkeletonCards() {
   );
 }
 
+type Dialog = "settings" | "help" | null;
+
 export function App() {
   const { data, error, loading, refreshing, updatedAt, refresh } = usePortfolio();
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [sort, setSort] = useState<SortState>(loadSort);
   /** When the convert panel was opened (ms), or null while closed; the panel shows sales started since then. */
   const [convertOpenedAt, setConvertOpenedAt] = useState<number | null>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
   // A settled sale changed the ETH and token balances; the RPC reflects them as soon as the receipt is in.
   const onSwapSettled = useCallback(() => void refresh(), [refresh]);
   const swaps = useSwaps(onSwapSettled);
   const reloadSwaps = swaps.reload;
   useEffect(() => void reloadSwaps(), [reloadSwaps, data?.summary.generatedAt]);
   const closeConvert = useCallback(() => setConvertOpenedAt(null), []);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const openSettings = useCallback(() => setDialog("settings"), []);
+  const openHelp = useCallback(() => setDialog("help"), []);
+
+  // What the bottom bar picked, and what that means on this screen: desktop shows the four panels together, a
+  // phone shows one of them at a time.
+  const [view, setView] = useState<View>(loadView);
+  const desktop = useMediaQuery(DESKTOP_QUERY);
+  const effective = effectiveView(view, desktop);
+  const onSelectView = useCallback((next: View) => {
+    setView(next);
+    saveView(next);
+  }, []);
+  const quadHidden = (q: Quadrant) => !(effective === "overview" || effective === q);
 
   // The bot's own status, and the two files that configure it. Each file reloads when the running bot reports
   // that it has picked up a newer version, so a change made elsewhere shows up here without a refresh.
@@ -88,7 +110,6 @@ export function App() {
   const here = bot.data?.here ?? null;
   const settings = useSettings(`${here?.pid ?? "none"}:${here?.settings.revision ?? 0}`);
   const rules = useRules(`${here?.pid ?? "none"}:${here?.rules.mtimeMs ?? 0}`);
-  const [logOpen, setLogOpen] = useState(false);
 
   const loadClaims = useCallback(() => {
     api
@@ -121,21 +142,104 @@ export function App() {
   const tokens = useMemo(() => (data ? sortTokens(data.tokens, sort.key, sort.direction) : []), [data, sort]);
   const convertible = data ? holdingsOf(data).length > 0 || swaps.pendingByToken.size > 0 : false;
 
+  const rulesHint = rules.view
+    ? `${rules.view.rules.length} rules${rules.view.resolved.ok ? "" : " · file rejected"}`
+    : "";
+  const launchesHint = data
+    ? `${data.tokens.length} live${data.summary.failedLaunches > 0 ? ` · ${data.summary.failedLaunches} failed` : ""}`
+    : "";
+  const settingsHint = settings.view
+    ? `${settings.view.settings.mode} · images: ${settings.view.settings.imageSource === "rules" ? "per rule" : settings.view.settings.imageSource}`
+    : "";
+
   return (
-    <main className="page">
-      {error && <ErrorBanner message={error} stale={data !== null} />}
-      {data && (
-        <SummaryHeader
-          summary={data.summary}
-          updatedAt={updatedAt}
-          refreshing={refreshing}
-          onRefresh={() => void refresh()}
-          onConvert={() => setConvertOpenedAt(Date.now())}
-          convertible={convertible}
-          converting={swaps.pendingByToken.size > 0}
-          explorerBase={EXPLORER}
-        />
-      )}
+    <div className="app">
+      <TopBar
+        summary={data?.summary ?? null}
+        updatedAt={updatedAt}
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
+        onConvert={() => setConvertOpenedAt(Date.now())}
+        convertible={convertible}
+        converting={swaps.pendingByToken.size > 0}
+        explorerBase={EXPLORER}
+        onOpenSettings={openSettings}
+        onOpenHelp={openHelp}
+      />
+      <div className="app__alert">{error && <ErrorBanner message={error} stale={data !== null} />}</div>
+
+      <main className="app__content">
+        {/* The four panels stay mounted whatever is on screen, so an unsaved rule edit survives a look at the log. */}
+        <div className="quad" hidden={!(effective === "overview" || isQuadrant(effective))}>
+          <BotPanel
+            bot={bot}
+            estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
+            hidden={quadHidden("bot")}
+          />
+          <Panel title="Rules" hint={rulesHint} hidden={quadHidden("rules")} fill>
+            <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
+          </Panel>
+          <Panel
+            title="Summary"
+            hint={data ? "fees, holdings and gas in USD" : "loading…"}
+            hidden={quadHidden("summary")}
+          >
+            {data ? <SummaryStats summary={data.summary} /> : <p className="muted">Loading…</p>}
+          </Panel>
+          <Panel
+            title="Launches"
+            hint={launchesHint}
+            actions={
+              tokens.length > 0 ? (
+                <SortControl sortKey={sort.key} direction={sort.direction} onChange={onSortChange} />
+              ) : undefined
+            }
+            hidden={quadHidden("launches")}
+          >
+            {loading && !data ? (
+              <SkeletonCards />
+            ) : data && data.tokens.length === 0 ? (
+              <div className="empty">
+                <h2>No launches yet</h2>
+                <p>Tokens appear here as soon as the bot launches one. Dry runs are not shown.</p>
+              </div>
+            ) : (
+              data && (
+                <div className="grid">
+                  {tokens.map((t) => (
+                    <TokenCard key={t.address} token={t} onClaimed={onClaimed} explorerBase={EXPLORER} />
+                  ))}
+                </div>
+              )
+            )}
+          </Panel>
+        </div>
+
+        {effective === "log" && (
+          <Panel title="Log" hint={here ? "live" : "last run"} fill>
+            <LogTail pid={here?.pid ?? null} open />
+          </Panel>
+        )}
+
+        {effective === "history" && (
+          <div className="view view--history">
+            {swaps.swaps.length === 0 && claims.length === 0 ? (
+              <div className="empty">
+                <h2>No history yet</h2>
+                <p>Conversions to ETH and fee claims sent from this dashboard appear here.</p>
+              </div>
+            ) : (
+              <>
+                <SwapHistory swaps={swaps.swaps} explorerBase={EXPLORER} />
+                {data && <ClaimHistory claims={claims} tokens={data.tokens} explorerBase={EXPLORER} />}
+              </>
+            )}
+          </div>
+        )}
+      </main>
+
+      <BottomNav view={effective} desktop={desktop} onSelect={onSelectView} />
+
       {convertOpenedAt !== null && data && (
         <ConvertPanel
           portfolio={data}
@@ -145,64 +249,20 @@ export function App() {
           onClose={closeConvert}
         />
       )}
-      <BotPanel
-        bot={bot}
-        estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
-      />
-      <section className="ops" aria-label="Bot configuration">
-        <OpsBlock
+      {dialog === "settings" && (
+        <Modal
           title="Settings"
-          summary={
-            settings.view
-              ? `${settings.view.settings.mode} · images: ${settings.view.settings.imageSource === "rules" ? "per rule" : settings.view.settings.imageSource}`
-              : ""
-          }
+          intro={settingsHint ? <p className="modal__intro">{settingsHint}</p> : undefined}
+          onClose={closeDialog}
         >
           <SettingsPanel settings={settings} rules={rules.view} here={here} />
-        </OpsBlock>
-        <OpsBlock
-          title="Rules"
-          summary={
-            rules.view ? `${rules.view.rules.length} rules${rules.view.resolved.ok ? "" : " · file rejected"}` : ""
-          }
-        >
-          <RulesEditor rules={rules} settings={settings.view?.settings ?? null} />
-        </OpsBlock>
-        <OpsBlock title="Log" summary={here ? "live" : "last run"} onToggle={setLogOpen}>
-          <LogTail pid={here?.pid ?? null} open={logOpen} />
-        </OpsBlock>
-        <OpsBlock title="How a coin is made" summary="">
-          <HowItWorks settings={settings.view} rules={rules.view} here={here} />
-        </OpsBlock>
-      </section>
-      {loading && !data ? (
-        <SkeletonCards />
-      ) : data && data.tokens.length === 0 ? (
-        <div className="empty">
-          <h2>No launches yet</h2>
-          <p>Tokens appear here as soon as the bot launches one. Dry runs are not shown.</p>
-        </div>
-      ) : (
-        data && (
-          <>
-            <div className="section-head">
-              <h2>Launches</h2>
-              <span className="muted">
-                {data.tokens.length} live
-                {data.summary.failedLaunches > 0 ? ` · ${data.summary.failedLaunches} failed` : ""}
-              </span>
-              <SortControl sortKey={sort.key} direction={sort.direction} onChange={onSortChange} />
-            </div>
-            <div className="grid">
-              {tokens.map((t) => (
-                <TokenCard key={t.address} token={t} onClaimed={onClaimed} explorerBase={EXPLORER} />
-              ))}
-            </div>
-            <SwapHistory swaps={swaps.swaps} explorerBase={EXPLORER} />
-            <ClaimHistory claims={claims} tokens={data.tokens} explorerBase={EXPLORER} />
-          </>
-        )
+        </Modal>
       )}
-    </main>
+      {dialog === "help" && (
+        <Modal title="How a coin is made" onClose={closeDialog}>
+          <HowItWorks settings={settings.view} rules={rules.view} here={here} />
+        </Modal>
+      )}
+    </div>
   );
 }

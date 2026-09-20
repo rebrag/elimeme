@@ -172,7 +172,9 @@ It only reads the bot's `state.json`; its own data (claim history, cached gas re
 
 ### The bot, from the dashboard
 
-The panel under the summary shows whether a bot is running on this state directory, which build it runs (commit, branch, worktree directory, a star for uncommitted changes) next to the dashboard's own, its mode, the feed connection, in-flight launches, the settings revision and rules file it has applied, its startup checks and its last error.
+The dashboard fits the screen without scrolling the page: a top bar (wallet, refresh, Convert to ETH, and the info and gear buttons that open How a coin is made and Settings), four panels that scroll on their own (Bot, Rules, Summary, Launches), and a bottom bar that switches to the Log or the History of conversions and claims.
+On a phone the bottom bar picks one panel at a time.
+The Bot panel shows whether a bot is running on this state directory, which build it runs (commit, branch, worktree directory, a star for uncommitted changes) next to the dashboard's own, its mode, the feed connection, in-flight launches, the settings revision and rules file it has applied, its startup checks and its last error.
 Every bot on the machine appears, whichever checkout it was started from, because each one writes a heartbeat to `~/.elimeme/instances/<pid>.json` once a second (`ELIMEME_HOME` moves the directory).
 A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held by a bot only while it is effectively live, so two live bots can never share the hot wallet even from different worktrees and state directories; dry-run bots in scratch directories never contend.
 
@@ -181,8 +183,8 @@ A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held 
 - Restart (or "Restart from here", when the running bot came from another checkout) stops the current bot and starts one from this checkout.
 - Settings edits `settings.json` with a revision check, so two dashboards cannot overwrite each other; the panel shows when the bot has applied the revision. Switching to live asks for confirmation and is refused outright when this dashboard's `.env` has `LIVE=false`.
 - Rules edits `rules.yaml` rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority.
-- Log tails `bot.log`; How a coin is made explains the pipeline with the numbers in force.
-- Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings block totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
+- Log (in the bottom bar) tails `bot.log`; How a coin is made (the info button) explains the pipeline with the numbers in force.
+- Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings dialog totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
 
 `npm run status` prints the same mode, image policy and build on the command line.
 
