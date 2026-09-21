@@ -214,7 +214,7 @@ export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResu
     push(
       "long-api",
       status === 200 && indexed,
-      `GET ${LONG_API_URL}/assets/<$AI> -> ${status}, indexed=${indexed}${challenged ? " (Cloudflare challenge; usually clears within minutes)" : ""}`,
+      `GET ${LONG_API_URL}/assets/<$REUNIFY> -> ${status}, indexed=${indexed}${challenged ? " (Cloudflare rate limit; this process is holding off)" : ""}`,
     );
   } catch (err) {
     push("long-api", false, (err as Error).message);
