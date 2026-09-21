@@ -72,7 +72,10 @@ describe("rules editing", () => {
     expect(out).toContain("    image: reuse\n    cooldownMinutes: 5\n");
     expect(out).toContain("# Nate (LONG): posts, replies, and quotes");
     expect(out).not.toContain("defaults:");
-    expect(inspectRules(out, pairs).resolved).toMatchObject({ ok: true });
+    // Dropping the defaults took `fallbackPair` with them, which the shipped auto rules need: the file says why.
+    expect(inspectRules(out, pairs).resolved).toMatchObject({ ok: false, error: /pair "auto" needs a fallbackPair/ });
+    const kept = applyRulesEdit(shipped, { defaults: { fallbackPair: "AI" }, rules: edited });
+    expect(inspectRules(kept, pairs).resolved).toMatchObject({ ok: true });
   });
 
   it("adds a rule as a one-liner, reorders, and drops what is missing", () => {

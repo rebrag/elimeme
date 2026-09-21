@@ -41,6 +41,55 @@ const IMAGE_MODES: { value: ImageMode | ""; label: string }[] = [
   { value: "reuse", label: "reuse (gmgn.ai)" },
 ];
 
+/** The `pair` value that lets the namer pick the pair per post. */
+const AUTO_PAIR = "auto";
+
+function isAutoPair(pair: string | undefined): boolean {
+  return (pair ?? "").toLowerCase() === AUTO_PAIR;
+}
+
+/**
+ * The pair dropdown: every long.xyz pair, plus `auto` (the namer picks per post) where that is allowed, plus
+ * an empty choice labelled `blank` where the field may be left unset. A value the list does not know (an address,
+ * a pair since delisted) stays selectable so the file is not rewritten by merely opening the form.
+ */
+function PairSelect({
+  value,
+  pairs,
+  onChange,
+  auto = false,
+  blank,
+  disabled = false,
+}: {
+  value: string | undefined;
+  pairs: RulesView["pairs"];
+  onChange: (value: string | undefined) => void;
+  auto?: boolean;
+  blank?: string | undefined;
+  disabled?: boolean;
+}) {
+  const current = value ?? "";
+  const known = current === "" || (auto && isAutoPair(current)) || pairs.some((p) => p.symbol === current);
+  return (
+    <select
+      className="select"
+      value={current}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value || undefined)}
+    >
+      {blank !== undefined ? <option value="">{blank}</option> : !known && <option value="">choose…</option>}
+      {!known && current !== "" && <option value={current}>{current}</option>}
+      {auto && <option value={AUTO_PAIR}>auto · the namer picks the pair the post is about</option>}
+      {pairs.map((p) => (
+        <option key={p.symbol} value={p.symbol} disabled={!p.available}>
+          {p.symbol} · {p.name}
+          {p.available ? "" : " (unavailable)"}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function draftOf(view: RulesView): Draft {
   return {
     defaults: view.defaults ? { ...view.defaults } : null,
@@ -383,6 +432,15 @@ function RulesForm({
                   onChange={(e) => setDefault("maxPerDay", numberOr(e.target.value))}
                 />
               </label>
+              <label className="field">
+                <span className="field__label">Fallback pair for auto rules</span>
+                <PairSelect
+                  value={draft.defaults?.fallbackPair}
+                  pairs={view.pairs}
+                  blank="none set"
+                  onChange={(v) => setDefault("fallbackPair", v)}
+                />
+              </label>
               <label className="field field--wide">
                 <span className="field__label">Description template</span>
                 <input
@@ -438,7 +496,18 @@ function RulesForm({
                         not seen in feed
                       </span>
                     ) : null}
-                    <span className="badge badge--pair">{r.pair || "?"}</span>
+                    <span
+                      className="badge badge--pair"
+                      title={
+                        isAutoPair(r.pair)
+                          ? `The namer picks the pair the post is about; ${r.fallbackPair ?? draft.defaults?.fallbackPair ?? "no pair"} when it finds none`
+                          : undefined
+                      }
+                    >
+                      {isAutoPair(r.pair)
+                        ? `auto → ${r.fallbackPair ?? draft.defaults?.fallbackPair ?? "?"}`
+                        : r.pair || "?"}
+                    </span>
                     <span className="rule__keyword muted" title={r.keyword}>
                       {r.keyword ?? ""}
                     </span>
@@ -521,6 +590,7 @@ function RulesForm({
                     <RuleFields
                       rule={r}
                       pairs={view.pairs}
+                      defaultFallbackPair={draft.defaults?.fallbackPair}
                       settings={settings}
                       onChange={(patch) => setRule(r.key, patch)}
                     />
@@ -538,11 +608,13 @@ function RulesForm({
 function RuleFields({
   rule,
   pairs,
+  defaultFallbackPair,
   settings,
   onChange,
 }: {
   rule: DraftRule;
   pairs: RulesView["pairs"];
+  defaultFallbackPair: string | undefined;
   settings: SettingsSeeds | null;
   onChange: (patch: RulePatch) => void;
 }) {
@@ -612,16 +684,27 @@ function RuleFields({
       )}
       <label className="field">
         <span className="field__label">Pair (numeraire)</span>
-        <select className="select" value={rule.pair} onChange={(e) => onChange({ pair: e.target.value })}>
-          {!pairs.some((p) => p.symbol === rule.pair) && <option value={rule.pair}>{rule.pair || "choose…"}</option>}
-          {pairs.map((p) => (
-            <option key={p.symbol} value={p.symbol} disabled={!p.available}>
-              {p.symbol} · {p.name}
-              {p.available ? "" : " (unavailable)"}
-            </option>
-          ))}
-        </select>
+        <PairSelect
+          value={rule.pair}
+          pairs={pairs}
+          auto
+          onChange={(v) =>
+            // A fixed pair has no fallback; leaving one behind would make the file fail to load.
+            onChange(isAutoPair(v) ? { pair: v ?? "" } : { pair: v ?? "", fallbackPair: undefined })
+          }
+        />
       </label>
+      {isAutoPair(rule.pair) && (
+        <label className="field">
+          <span className="field__label">Fallback pair (when the post has no company in it)</span>
+          <PairSelect
+            value={rule.fallbackPair}
+            pairs={pairs}
+            blank={defaultFallbackPair ? `default · ${defaultFallbackPair}` : "no default set: choose one"}
+            onChange={(v) => onChange({ fallbackPair: v })}
+          />
+        </label>
+      )}
       <label className="field">
         <span className="field__label">Keyword (theme for the cached picture, naming hint)</span>
         <input

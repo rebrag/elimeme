@@ -17,6 +17,7 @@ import { loadPairs } from "../config/pairs.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
+import { logPacerHolds } from "../long/pacer.js";
 import { createClients } from "../long/chain.js";
 import { BotService } from "./bots.js";
 import { ClaimService } from "./claims.js";
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
   const log = logger.child({ mod: "dashboard" });
   const clients = createClients(env.HOT_WALLET_PRIVATE_KEY, env.ROBINHOOD_RPC_URL);
   const api = new LongApi();
+  logPacerHolds(log);
   const store = new DashboardStore(env.STATE_DIR);
   await store.load();
   const pairs = await loadPairs();

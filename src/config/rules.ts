@@ -3,7 +3,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { getAddress } from "viem";
 import { LAUNCH_SCORE_MIN } from "./judge.js";
-import { loadPairs, type Pair } from "./pairs.js";
+import { loadPairs, pairChoices, type Pair } from "./pairs.js";
 import { RULE_DEFAULTS } from "./rules-defaults.js";
 
 const HandleSchema = z
@@ -11,9 +11,15 @@ const HandleSchema = z
   .min(1)
   .transform((h) => h.replace(/^@/, "").trim().toLowerCase());
 
+/** The `pair` value that leaves the choice to the namer. */
+export const AUTO_PAIR = "auto";
+
 const BaseRule = z.object({
   id: z.string().min(1).optional(),
+  /** A pair symbol or address, or `auto`: the namer picks the pair the post is about (see `fallbackPair`). */
   pair: z.string().min(1),
+  /** With `pair: auto`, the pair used when the namer finds no company in the post; the defaults' when unset. */
+  fallbackPair: z.string().min(1).optional(),
   /** Theme used for image pre-generation and as a hint to the name/ticker extractor. */
   keyword: z.string().min(1).optional(),
   /** Path to a fallback image (png/jpg) used when generation is unavailable. */
@@ -69,6 +75,8 @@ const DefaultsSchema = z.object({
   description: z.string().default("Launched the moment @{handle} tweeted. {tweetUrl}"),
   maxPerHour: z.number().int().positive().optional(),
   maxPerDay: z.number().int().positive().optional(),
+  /** The pair `pair: auto` rules fall back to when the namer finds no company in the post. */
+  fallbackPair: z.string().min(1).optional(),
 });
 
 export const RulesFileSchema = z.object({
@@ -86,7 +94,12 @@ export interface ResolvedRule {
   handle?: string | undefined;
   handles?: string[] | undefined;
   pattern?: RegExp | undefined;
+  /** The pair the rule launches against; with `autoPair`, the fallback for when the namer picks none. */
   pair: Pair;
+  /** The namer picks the pair the post is about from `pairChoices` (`pair: auto` in the file). */
+  autoPair: boolean;
+  /** What an auto rule may pick from; empty on a rule with a fixed pair. */
+  pairChoices: Pair[];
   keyword: string | undefined;
   fallbackImage: string | undefined;
   cooldownMinutes: number;
@@ -113,24 +126,48 @@ export function resolveRules(raw: unknown, pairs: Pair[]): RulesConfig {
   const parsed = { defaults: DefaultsSchema.parse(file.defaults ?? {}), rules: file.rules };
   const bySymbol = new Map(pairs.map((p) => [p.symbol.toUpperCase(), p]));
   const byAddress = new Map(pairs.map((p) => [p.address.toLowerCase(), p]));
+  const choices = pairChoices(pairs);
   const ids = new Set<string>();
 
-  const rules = parsed.rules.map((r, i): ResolvedRule => {
-    const pair = r.pair.startsWith("0x") ? byAddress.get(r.pair.toLowerCase()) : bySymbol.get(r.pair.toUpperCase());
+  const lookup = (i: number, what: string, ref: string): Pair => {
+    const pair = ref.startsWith("0x") ? byAddress.get(ref.toLowerCase()) : bySymbol.get(ref.toUpperCase());
     if (!pair) {
-      throw new Error(`rule ${i}: unknown pair "${r.pair}". Known: ${[...bySymbol.keys()].join(", ")}`);
+      throw new Error(`rule ${i}: unknown ${what} "${ref}". Known: ${[...bySymbol.keys()].join(", ")}`);
     }
     if (pair.available === false) {
-      throw new Error(`rule ${i}: pair ${pair.symbol} is marked unavailable on long.xyz`);
+      throw new Error(`rule ${i}: ${what} ${pair.symbol} is marked unavailable on long.xyz`);
     }
     getAddress(pair.address);
-    const id = r.id ?? (r.type === "account" ? `account:${r.handle}:${pair.symbol}` : `keyword:${i}:${pair.symbol}`);
+    return pair;
+  };
+
+  const rules = parsed.rules.map((r, i): ResolvedRule => {
+    const autoPair = r.pair.toLowerCase() === AUTO_PAIR;
+    let pair: Pair;
+    if (autoPair) {
+      const fallback = r.fallbackPair ?? parsed.defaults.fallbackPair;
+      if (!fallback) {
+        throw new Error(`rule ${i}: pair "auto" needs a fallbackPair, on the rule or in defaults`);
+      }
+      pair = lookup(i, "fallbackPair", fallback);
+      if (choices.length === 0) throw new Error(`rule ${i}: pair "auto" has no pairs to choose from`);
+    } else {
+      if (r.fallbackPair !== undefined) {
+        throw new Error(`rule ${i}: fallbackPair only applies with pair "auto"`);
+      }
+      pair = lookup(i, "pair", r.pair);
+    }
+    const tag = autoPair ? AUTO_PAIR : pair.symbol;
+    const id = r.id ?? (r.type === "account" ? `account:${r.handle}:${tag}` : `keyword:${i}:${tag}`);
     if (ids.has(id)) throw new Error(`duplicate rule id "${id}"`);
     ids.add(id);
     const common = {
       id,
       pair,
-      keyword: r.keyword ?? (r.type === "account" ? pair.name : undefined),
+      autoPair,
+      pairChoices: autoPair ? choices : [],
+      // An auto rule's keyword would steer the namer toward one company, so it has none unless the rule says.
+      keyword: r.keyword ?? (r.type === "account" && !autoPair ? pair.name : undefined),
       fallbackImage: r.fallbackImage,
       cooldownMinutes: r.cooldownMinutes ?? parsed.defaults.cooldownMinutes,
       ruleCooldownMinutes: r.ruleCooldownMinutes ?? parsed.defaults.ruleCooldownMinutes,

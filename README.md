@@ -164,7 +164,10 @@ On Windows a multi-line `--text` is cut at the first newline, so pass long posts
 `name-probe` only asks Claude for the coin idea, several times, so a naming rule or a new account's pair can be tuned without spending launches.
 Once the dry runs look right, set `LIVE=true` and start `npm run dev`.
 A live start whose checks fail (long.xyz behind a Cloudflare challenge, an RPC blip, a wallet below the minimum) comes up in dry-run with the reason on the Bot panel and retries the checks every minute, going live by itself once they pass.
-Calls to api.long.xyz that meet a Cloudflare challenge are retried twice over a few seconds before the failure is reported.
+Cloudflare in front of api.long.xyz rate-limits the IP and answers requests over the line with a challenge (a 403 with `cf-mitigated: challenge`).
+Every call from a process goes through one pacer (`src/long/pacer.ts`, 3 requests a second) so the process never bursts; a challenge holds every long.xyz call in that process for 8 seconds, doubling on repeats, and the request is sent once more after the hold before the failure is reported.
+The dashboard is the heavy caller: it refreshes each token's long.xyz figures on a schedule set by the token's age (every 30 seconds for the first six hours, then every 5 minutes, then every 30 minutes) and serves the last figures while a refresh runs; the Refresh button re-fetches everything.
+A hold in force shows in the top bar and in the log of whichever process hit it.
 
 ## Dashboard
 

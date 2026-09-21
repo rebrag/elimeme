@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isAddress } from "viem";
+import { GMGN_REFERER } from "../brain/reuse.js";
 import { browserFetch } from "../http.js";
 import type { Logger } from "../logger.js";
 import { BROWSER_USER_AGENT, LONG_APP_ORIGIN } from "../long/constants.js";
 
 /**
  * Serves token logos to the dashboard page from the local disk instead of letting the browser fetch them from
- * storage.long.xyz directly.
+ * storage.long.xyz (or, for the logo a refused idea would have borrowed, gmgn.ai) directly.
  *
- * That host sits behind Cloudflare bot protection which, depending on how the request and the IP look at the time,
+ * Both hosts sit behind Cloudflare bot protection which, depending on how the request and the IP look at the time,
  * answers with a managed challenge (403). An `<img>` element cannot solve a challenge, so the logo simply fails.
  * From here the request is made with the Chrome-like TLS profile and the fetch-metadata headers a browser would send,
  * which Cloudflare lets through, and the result is kept on disk so each logo is fetched once.
@@ -41,6 +42,31 @@ const MIME_BY_EXT = Object.fromEntries(Object.entries(EXT_BY_MIME).map(([mime, e
 /** The dashboard URL that serves a token's logo through the proxy; what `TokenView.imageUrl` points at. */
 export function tokenImagePath(address: string): string {
   return `/api/tokens/${address}/image`;
+}
+
+/** The dashboard URL that serves the logo a refused idea would have copied; what `ReusedLogoView.imageUrl` is. */
+export function refusedImagePath(id: string): string {
+  return `/api/refused/${encodeURIComponent(id)}/image`;
+}
+
+/** Cache keys: a token's address, or a refusal's id made file-safe. Anything else is not served. */
+export function tokenImageKey(address: string): string | undefined {
+  return isAddress(address) ? address.toLowerCase() : undefined;
+}
+
+export function refusedImageKey(id: string): string | undefined {
+  const key = `refused-${id.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  return /^refused-[a-z0-9]+(-[a-z0-9]+)*$/.test(key) ? key : undefined;
+}
+
+/**
+ * Each host is asked the way its own web app asks it, which is what its bot protection expects: long.xyz logos
+ * from the app's origin (a sibling site), gmgn's from gmgn itself.
+ */
+function refererFor(url: URL): string {
+  const host = url.hostname;
+  if (host === "gmgn.ai" || host.endsWith(".gmgn.ai")) return GMGN_REFERER;
+  return `${LONG_APP_ORIGIN}/`;
 }
 
 export interface TokenImage {
@@ -89,12 +115,11 @@ export class TokenImageProxy {
   }
 
   /**
-   * The logo for `address`, fetched from `source` on a cache miss. Resolves null when long.xyz has no image; throws
-   * `ImageError` when the fetch failed and there is no stale copy to fall back on.
+   * The logo cached under `key` (from `tokenImageKey` or `refusedImageKey`), fetched from `source` on a cache miss.
+   * Resolves null when the host has no image; throws `ImageError` when the fetch failed and there is no stale copy
+   * to fall back on.
    */
-  async get(address: string, source: string): Promise<TokenImage | null> {
-    if (!isAddress(address)) return null;
-    const key = address.toLowerCase();
+  async get(key: string, source: string): Promise<TokenImage | null> {
     const cached = await this.readDisk(key);
     if (cached && this.now() - cached.at < FRESH_MS) return cached.image;
 
@@ -128,7 +153,7 @@ export class TokenImageProxy {
       const error =
         err instanceof ImageError
           ? err
-          : new ImageError(`long.xyz image fetch failed: ${(err as Error).message}`, 502, "upstream");
+          : new ImageError(`${hostOf(source)} image fetch failed: ${(err as Error).message}`, 502, "upstream");
       this.misses.set(key, { at: this.now(), error });
       this.d.log.warn({ token: key, source, err: error.message }, "token image fetch failed");
       if (stale) return stale.image;
@@ -140,6 +165,8 @@ export class TokenImageProxy {
   private async fetchUpstream(source: string): Promise<TokenImage | null> {
     const url = new URL(source);
     if (url.protocol !== "https:") throw new ImageError(`refusing to proxy ${url.protocol} image`, 502, "bad_source");
+    const host = url.hostname;
+    const referer = refererFor(url);
     const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     let res: Response;
     try {
@@ -149,14 +176,14 @@ export class TokenImageProxy {
         headers: {
           "User-Agent": BROWSER_USER_AGENT,
           Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-          Referer: `${LONG_APP_ORIGIN}/`,
+          Referer: referer,
           "Sec-Fetch-Dest": "image",
           "Sec-Fetch-Mode": "no-cors",
-          "Sec-Fetch-Site": "same-site",
+          "Sec-Fetch-Site": new URL(referer).origin === url.origin ? "same-origin" : "same-site",
         },
       });
     } catch (err) {
-      if (signal.aborted) throw new ImageError("long.xyz image fetch timed out", 504, "upstream_timeout");
+      if (signal.aborted) throw new ImageError(`${host} image fetch timed out`, 504, "upstream_timeout");
       throw err;
     }
     if (res.status === 404 || (res.status >= 300 && res.status < 400)) {
@@ -167,7 +194,7 @@ export class TokenImageProxy {
       await res.body?.cancel();
       const challenged = res.headers.get("cf-mitigated") === "challenge";
       throw new ImageError(
-        challenged ? "long.xyz image blocked by a Cloudflare challenge" : `long.xyz image returned ${res.status}`,
+        challenged ? `${host} image blocked by a Cloudflare challenge` : `${host} image returned ${res.status}`,
         502,
         challenged ? "upstream_challenge" : "upstream",
       );
@@ -175,11 +202,11 @@ export class TokenImageProxy {
     const mime = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
     if (!EXT_BY_MIME[mime]) {
       await res.body?.cancel();
-      throw new ImageError(`long.xyz image has unexpected type ${mime || "(none)"}`, 502, "upstream_type");
+      throw new ImageError(`${host} image has unexpected type ${mime || "(none)"}`, 502, "upstream_type");
     }
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.length === 0 || bytes.length > MAX_BYTES) {
-      throw new ImageError(`long.xyz image has unexpected size ${bytes.length}`, 502, "upstream_size");
+      throw new ImageError(`${host} image has unexpected size ${bytes.length}`, 502, "upstream_size");
     }
     return { bytes, mime, etag: etagFor(bytes) };
   }
@@ -214,6 +241,14 @@ export class TokenImageProxy {
       (n) => n !== name && n.startsWith(`${key}.`) && MIME_BY_EXT[n.slice(key.length + 1)],
     );
     await Promise.all(others.map((n) => unlink(join(this.dir, n)).catch(() => undefined)));
+  }
+}
+
+function hostOf(source: string): string {
+  try {
+    return new URL(source).hostname;
+  } catch {
+    return "upstream";
   }
 }
 

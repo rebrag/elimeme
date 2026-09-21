@@ -47,6 +47,8 @@ export function TopBar({
   const claimableUsd = summary?.unclaimedUsd ?? 0;
   const [copied, setCopied] = useState(false);
   const now = useNow();
+  const holdUntil = summary?.pacing.holdUntil ? Date.parse(summary.pacing.holdUntil) : null;
+  const holdSeconds = holdUntil !== null && holdUntil > now ? Math.ceil((holdUntil - now) / 1000) : null;
 
   const copy = async () => {
     if (!summary) return;
@@ -91,9 +93,31 @@ export function TopBar({
         )}
       </div>
       <div className="topbar__right">
-        <span className="topbar__updated" aria-live="polite">
-          {refreshing ? "refreshing…" : updatedAt ? `updated ${timeAgo(new Date(updatedAt).toISOString(), now)}` : ""}
+        <span
+          className="topbar__updated"
+          aria-live="polite"
+          title={
+            summary?.refreshing
+              ? "long.xyz figures for these tokens are being fetched; the cards fill in as they arrive"
+              : undefined
+          }
+        >
+          {refreshing
+            ? "refreshing…"
+            : summary?.refreshing
+              ? `fetching ${summary.refreshing} token${summary.refreshing === 1 ? "" : "s"}…`
+              : updatedAt
+                ? `updated ${timeAgo(new Date(updatedAt).toISOString(), now)}`
+                : ""}
         </span>
+        {holdSeconds !== null && (
+          <span
+            className="chip chip--warn topbar__hold"
+            title={`long.xyz answered with a Cloudflare rate-limit challenge (${summary?.pacing.challenges ?? 0} since the dashboard started). Every long.xyz call from this machine is paused until it lifts; the figures on screen are the last ones fetched.`}
+          >
+            long.xyz rate limited · {holdSeconds}s
+          </span>
+        )}
         <button
           className="btn btn--ghost btn--sm"
           onClick={onRefresh}

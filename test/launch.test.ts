@@ -1,15 +1,26 @@
 import pino from "pino";
 import { describe, expect, it } from "vitest";
 import {
+  failedPair,
   Launcher,
+  LaunchFailed,
   LaunchRefused,
   LaunchSkipped,
+  pairingFor,
   refusalRecord,
   type LaunchDeps,
   type LaunchSettings,
 } from "../src/long/launch.js";
-import { LAUNCH_SCORE_MIN, NO_IMAGE, type CoinIdea, type CoinNamer, type ImageCheck } from "../src/brain/claude.js";
+import {
+  LAUNCH_SCORE_MIN,
+  NO_IMAGE,
+  type CoinIdea,
+  type CoinNamer,
+  type ImageCheck,
+  type Pairing,
+} from "../src/brain/claude.js";
 import type { ImageBytes, ImageService } from "../src/brain/images.js";
+import type { ReuseMatch } from "../src/brain/reuse.js";
 import { resolveRules } from "../src/config/rules.js";
 import type { Pair } from "../src/config/pairs.js";
 import type { ParentTweet, TweetEvent } from "../src/feed/types.js";
@@ -19,7 +30,22 @@ import type { PrivySession } from "../src/long/privy.js";
 
 const pairs: Pair[] = [
   { symbol: "TSLA", name: "Tesla", kind: "stock", address: "0x322F0929c4625eD5bAd873c95208D54E1c003b2d", decimals: 18 },
+  {
+    symbol: "AI",
+    name: "ArtificialINU",
+    kind: "token",
+    address: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
+    decimals: 18,
+  },
+  {
+    symbol: "USDG",
+    name: "Global Dollar",
+    kind: "stable",
+    address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    decimals: 6,
+  },
 ];
+const [tsla, ai] = pairs as [Pair, Pair, Pair];
 
 const cfg = resolveRules(
   {
@@ -35,11 +61,14 @@ const cfg = resolveRules(
       },
       { type: "account", handle: "tesla", pair: "TSLA", keyword: "cybertruck" },
       { type: "account", handle: "nvidia", pair: "TSLA", keyword: "gpu", image: "reuse" },
+      { type: "account", handle: "vitalikbuterin", pair: "auto", includeReplies: true },
     ],
+    defaults: { fallbackPair: "AI" },
   },
   pairs,
 );
-const [trump, elon, tesla, nvidia] = cfg.rules as [
+const [trump, elon, tesla, nvidia, vitalik] = cfg.rules as [
+  (typeof cfg.rules)[number],
   (typeof cfg.rules)[number],
   (typeof cfg.rules)[number],
   (typeof cfg.rules)[number],
@@ -69,6 +98,18 @@ const dull: CoinIdea = {
   joke: "The tweet is an earnings note and the best pun only works if you read it",
   keyword: "spreadsheet",
   imagePrompt: "A bored cat asleep on a spreadsheet",
+};
+
+/** What the gmgn search names on a reuse rule. */
+const match: ReuseMatch = {
+  chain: "sol",
+  address: "So1anaAddr",
+  name: "Quarterly Update",
+  symbol: "UPDATE",
+  logoUrl: "https://gmgn.ai/external-res/update_v2.webp",
+  tier: "name",
+  athMarketCap: 250_000,
+  holders: 1200,
 };
 
 const parentPost: ParentTweet = {
@@ -105,6 +146,7 @@ interface Harness {
   launcher: Launcher;
   calls: string[];
   namedTweets: TweetEvent[];
+  pairings: Pairing[];
 }
 
 function harness(opts: {
@@ -118,14 +160,30 @@ function harness(opts: {
   settings?: Partial<LaunchSettings>;
   /** What the judge answers; the launchable `idea` unless a test wants a refusal. */
   idea?: CoinIdea;
+  /** What the namer writes for the pair on an auto rule; "none" unless a test picks one. */
+  pick?: string;
+  /** Makes the ticker check blow up, for failures after the pair is settled. */
+  factoryFails?: boolean;
 }): Harness {
   const calls: string[] = [];
   const namedTweets: TweetEvent[] = [];
+  const pairings: Pairing[] = [];
   const brain: CoinNamer = {
-    coinIdea: (t) => {
+    coinIdea: (t, pairing) => {
       calls.push("coinIdea");
       namedTweets.push(t);
-      return Promise.resolve(opts.idea ?? idea);
+      pairings.push(pairing);
+      const named = opts.idea ?? idea;
+      if (pairing.mode === "fixed")
+        return Promise.resolve({ idea: named, pair: pairing.pair, pairSource: "rule", pick: null });
+      // The fake namer resolves its pick the way the real one does: offered symbol or the fallback.
+      const pick = opts.pick ?? "none";
+      const chosen = pairing.choices.find((p) => p.symbol === pick.toUpperCase());
+      return Promise.resolve(
+        chosen
+          ? { idea: named, pair: chosen, pairSource: "chosen", pick }
+          : { idea: named, pair: pairing.fallback, pairSource: "fallback", pick },
+      );
     },
     inspectImage: (image) => {
       calls.push(`inspect:${image.filename}`);
@@ -166,13 +224,20 @@ function harness(opts: {
       isAssetIndexed: () => Promise.resolve(true),
     } as unknown as LongApi,
     privy: { getAccessToken: () => Promise.resolve("token") } as unknown as PrivySession,
-    factory: { availability: (t: string[]) => Promise.resolve(new Map(t.map((x) => [x, true]))) },
+    factory: {
+      availability: (t: string[]) =>
+        opts.factoryFails ? Promise.reject(new Error("rpc down")) : Promise.resolve(new Map(t.map((x) => [x, true]))),
+    },
     brain,
     images,
     reuse: {
       findLogo: (i: CoinIdea, tweetId: string) => {
         calls.push(`reuse:${tweetId}:${i.name}`);
         return Promise.resolve(opts.reuseMiss ? undefined : bytes("reused", "1.webp"));
+      },
+      findMatch: (i: CoinIdea, tweetId: string) => {
+        calls.push(`match:${tweetId}:${i.name}`);
+        return Promise.resolve(opts.reuseMiss ? undefined : match);
       },
     },
     parents: {
@@ -191,8 +256,76 @@ function harness(opts: {
       ...opts.settings,
     }),
   };
-  return { launcher: new Launcher(deps), calls, namedTweets };
+  return { launcher: new Launcher(deps), calls, namedTweets, pairings };
 }
+
+describe("Launcher pair choice", () => {
+  it("tells the namer the rule's pair, and launches against it", async () => {
+    const h = harness({});
+    const r = await h.launcher.launch(tweet({}), tesla);
+    expect(h.pairings).toEqual([{ mode: "fixed", pair: tsla }]);
+    expect(r.pair).toBe(tsla);
+    expect(r.pairSource).toBe("rule");
+    expect(r.numeraire).toBe(tsla.address);
+  });
+
+  it("offers an auto rule every choosable pair and launches against the namer's pick", async () => {
+    const h = harness({ pick: "tsla" });
+    const t = tweet({ authorHandle: "vitalikbuterin" });
+    const r = await h.launcher.launch(t, vitalik);
+    // Stablecoins are never offered; the fallback rides along separately.
+    expect(h.pairings).toEqual([{ mode: "auto", choices: [tsla, ai], fallback: ai }]);
+    expect(r.pair).toBe(tsla);
+    expect(r.pairSource).toBe("chosen");
+    expect(r.pairSymbol).toBe("TSLA");
+    expect(r.numeraire).toBe(tsla.address);
+    // No keyword hint on an auto rule: it would pull the pick toward one company.
+    expect(vitalik.keyword).toBeUndefined();
+  });
+
+  it("falls back when the namer finds no company in the post, and says so on a refusal", async () => {
+    const t = tweet({ authorHandle: "vitalikbuterin" });
+    const r = await harness({}).launcher.launch(t, vitalik);
+    expect(r.pair).toBe(ai);
+    expect(r.pairSource).toBe("fallback");
+
+    const refused = (await harness({ idea: dull })
+      .launcher.launch(t, vitalik)
+      .catch((e: unknown) => e)) as LaunchRefused;
+    expect(refused).toBeInstanceOf(LaunchRefused);
+    expect(refused.pair).toBe(ai);
+    const ctx = { tweet: t, rule: vitalik, model: "m", dryRun: true, startedAt: new Date(0), finishedAt: new Date(1) };
+    expect(refusalRecord(refused, ctx).pairSymbol).toBe("AI");
+    const picked = (await harness({ idea: dull, pick: "TSLA" })
+      .launcher.launch(t, vitalik)
+      .catch((e: unknown) => e)) as LaunchRefused;
+    expect(refusalRecord(picked, ctx).pairSymbol).toBe("TSLA");
+  });
+
+  it("labels a failure after naming with the settled pair, and one before it with the rule's", async () => {
+    const t = tweet({ authorHandle: "vitalikbuterin" });
+    const late = await harness({ pick: "TSLA", factoryFails: true })
+      .launcher.launch(t, vitalik)
+      .catch((e: unknown) => e);
+    expect(late).toBeInstanceOf(LaunchFailed);
+    expect((late as LaunchFailed).message).toBe("rpc down");
+    expect((late as LaunchFailed).cause).toBeInstanceOf(Error);
+    expect(failedPair(late, vitalik)).toBe(tsla);
+
+    // A skip is not a failure and is never wrapped.
+    const skipped = await harness({ idea: dull })
+      .launcher.launch(t, vitalik)
+      .catch((e: unknown) => e);
+    expect(skipped).toBeInstanceOf(LaunchSkipped);
+    expect(failedPair(new Error("before naming"), vitalik)).toBe(ai);
+    expect(failedPair(new Error("before naming"), tesla)).toBe(tsla);
+  });
+
+  it("describes the pairing for a rule", () => {
+    expect(pairingFor(tesla)).toEqual({ mode: "fixed", pair: tsla });
+    expect(pairingFor(vitalik)).toEqual({ mode: "auto", choices: [tsla, ai], fallback: ai });
+  });
+});
 
 describe("Launcher funny judgement", () => {
   it("refuses an idea below the bar before any picture, ticker check or upload, and keeps the idea", async () => {
@@ -205,8 +338,9 @@ describe("Launcher funny judgement", () => {
     expect(refused.idea).toBe(dull);
     expect(refused.threshold).toBe(LAUNCH_SCORE_MIN);
     expect(refused.reason).toBe("not funny enough: Quarterly Update ($UPDATE) scored 3/10, needs 7");
-    // The naming call is the only thing that ran: no remix, no fresh picture, no cache lookup.
+    // The naming call is the only thing that ran: no remix, no fresh picture, no cache lookup, no gmgn search.
     expect(h.calls).toEqual(["coinIdea"]);
+    expect(refused.reuse).toBeUndefined();
     const record = refusalRecord(refused, {
       tweet: t,
       rule: elon,
@@ -227,6 +361,30 @@ describe("Launcher funny judgement", () => {
       dryRun: true,
       elapsedMs: 2500,
     });
+    expect("reuse" in record).toBe(false);
+  });
+
+  it("names the gmgn logo a refused idea on a reuse rule would have copied, without downloading it", async () => {
+    const h = harness({ idea: dull });
+    const t = tweet({ authorHandle: "nvidia", id: "6" });
+    const err = await h.launcher.launch(t, nvidia).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LaunchRefused);
+    const refused = err as LaunchRefused;
+    expect(refused.reuse).toBe(match);
+    // A search, not a download: findLogo (which keeps a copy on disk) is never called.
+    expect(h.calls).toEqual(["coinIdea", "match:6:Quarterly Update"]);
+    const ctx = { tweet: t, rule: nvidia, model: "m", dryRun: true, startedAt: new Date(0), finishedAt: new Date(1) };
+    expect(refusalRecord(refused, ctx).reuse).toEqual(match);
+
+    const miss = harness({ idea: dull, reuseMiss: true });
+    const none = (await miss.launcher.launch(t, nvidia).catch((e: unknown) => e)) as LaunchRefused;
+    expect(none.reuse).toBeNull();
+    expect(refusalRecord(none, ctx).reuse).toBeNull();
+
+    // The global override sends every rule to gmgn, so a generate rule's refusal names a logo too.
+    const overridden = harness({ idea: dull, settings: { imageSource: "reuse" } });
+    const via = (await overridden.launcher.launch(t, elon).catch((e: unknown) => e)) as LaunchRefused;
+    expect(via.reuse).toBe(match);
   });
 
   it("lets the score alone decide: short of the bar refuses, on the bar launches whatever the launch flag says", async () => {

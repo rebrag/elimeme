@@ -10,7 +10,7 @@ import type { Settings } from "./dashboard/types.js";
 import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
-import { LaunchRefused, LaunchSkipped, refusalRecord } from "./long/launch.js";
+import { failedPair, LaunchRefused, LaunchSkipped, refusalRecord } from "./long/launch.js";
 import { stampFile, watchFile } from "./runtime/file-watch.js";
 import { startHeartbeat } from "./runtime/heartbeat.js";
 import { registryDir } from "./runtime/registry.js";
@@ -366,7 +366,7 @@ async function main(): Promise<void> {
         id: tweet.id,
         handle: tweet.authorHandle,
         rule: rule.id,
-        pair: rule.pair.symbol,
+        pair: rule.autoPair ? "auto" : rule.pair.symbol,
         mode,
         text: tweet.text.slice(0, 140),
       },
@@ -383,7 +383,7 @@ async function main(): Promise<void> {
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: rule.pair.symbol,
+        pairSymbol: result.pair.symbol,
         name: result.name,
         ticker: result.ticker,
         dryRun: result.dryRun,
@@ -441,7 +441,7 @@ async function main(): Promise<void> {
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: rule.pair.symbol,
+        pairSymbol: failedPair(err, rule).symbol,
         name: "",
         ticker: "",
         dryRun: mode !== "live",

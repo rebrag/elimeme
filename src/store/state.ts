@@ -33,6 +33,18 @@ const LaunchRecordSchema = z.object({
 });
 export type LaunchRecord = z.infer<typeof LaunchRecordSchema>;
 
+/** The gmgn.ai coin whose logo a `reuse` rule would have copied. */
+const ReuseMatchSchema = z.object({
+  chain: z.string(),
+  address: z.string(),
+  name: z.string(),
+  symbol: z.string(),
+  logoUrl: z.string(),
+  tier: z.enum(["name", "ticker"]),
+  athMarketCap: z.number(),
+  holders: z.number(),
+});
+
 /**
  * A coin idea the judge scored below the bar. Kept apart from launches: nothing was made or sent, so it counts
  * toward no cooldown or cap, but the idea and the reason stay reviewable in the dashboard.
@@ -58,6 +70,11 @@ const RefusalRecordSchema = z.object({
   startedAt: z.string(),
   finishedAt: z.string(),
   elapsedMs: z.number(),
+  /**
+   * On a `reuse` rule, the existing coin whose logo the launch would have copied, or null when the search found
+   * none. Absent on rules that draw their own picture, and on refusals from before the lookup.
+   */
+  reuse: ReuseMatchSchema.nullable().optional(),
 });
 export type RefusalRecord = z.infer<typeof RefusalRecordSchema>;
 

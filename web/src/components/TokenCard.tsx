@@ -1,7 +1,7 @@
 import { formatCost, refusalCost } from "../../../src/config/pricing.js";
 import type { RefusedIdeaView, TokenView, VerdictView } from "../../../src/dashboard/types.js";
 import { useClaim } from "../hooks/useClaim.js";
-import { formatDuration, formatPct, formatPrice, formatUnits, formatUsd, timeAgo } from "../lib/format.js";
+import { formatCount, formatDuration, formatPct, formatPrice, formatUnits, formatUsd, timeAgo } from "../lib/format.js";
 import { ClaimButton } from "./ClaimButton.js";
 import { AlertIcon } from "./Icons.js";
 import { TokenImage } from "./TokenImage.js";
@@ -168,16 +168,17 @@ function LaunchedCard({ token, onClaimed, explorerBase }: { token: TokenView } &
 }
 
 /**
- * An idea the judge scored below the bar. Same head as a launched token (monogram instead of a logo, since none
- * was drawn), then the judge's reason, the alternates and what the call cost, in place of market and fee figures.
+ * An idea the judge scored below the bar. Same head as a launched token, then the judge's reason, the alternates
+ * and what the call cost, in place of market and fee figures. On a reuse rule the logo is the one the launch would
+ * have copied from gmgn.ai (a search names it, so it costs nothing); a rule that draws its own has only the prompt.
  */
 function RefusedCard({ idea }: { idea: RefusedIdeaView }) {
-  const { verdict } = idea;
+  const { verdict, reuse } = idea;
   const cost = refusalCost(idea.model);
   return (
     <article className="card token-card token-card--refused" data-refused={idea.id}>
       <header className="token-card__head">
-        <TokenImage src={null} ticker={idea.ticker} name={idea.name} />
+        <TokenImage src={reuse?.imageUrl ?? null} ticker={idea.ticker} name={idea.name} />
         <div className="token-card__title">
           <div className="token-card__ticker-row">
             <h3 className="token-card__ticker">${idea.ticker}</h3>
@@ -233,9 +234,34 @@ function RefusedCard({ idea }: { idea: RefusedIdeaView }) {
         </div>
       </dl>
 
-      <p className="token-card__prompt" title={idea.imagePrompt}>
-        <span className="token-card__prompt-k">Logo it would draw</span> {idea.imagePrompt}
-      </p>
+      {reuse === undefined ? (
+        <p className="token-card__prompt" title={idea.imagePrompt}>
+          <span className="token-card__prompt-k">Logo it would draw</span> {idea.imagePrompt}
+        </p>
+      ) : reuse === null ? (
+        <p
+          className="token-card__prompt"
+          title="The reuse rule searched gmgn.ai for a proven coin with this name and found none"
+        >
+          <span className="token-card__prompt-k">Logo it would copy</span> none on gmgn.ai
+        </p>
+      ) : (
+        <p
+          className="token-card__prompt"
+          title={
+            reuse.tier === "name"
+              ? `${reuse.name} ($${reuse.symbol}) on ${reuse.chain}: the same-named coin that already sold`
+              : `${reuse.name} ($${reuse.symbol}) on ${reuse.chain}: a coin sharing the ticker's word, no same-named one qualified`
+          }
+        >
+          <span className="token-card__prompt-k">Logo it would copy</span>
+          <span className="token-card__reuse-coin">
+            ${reuse.symbol} {reuse.name}
+          </span>
+          {" · "}
+          {reuse.chain} · ATH {formatUsd(reuse.athMarketCap, { compact: true })} · {formatCount(reuse.holders)} holders
+        </p>
+      )}
 
       <footer className="token-card__foot">
         <TokenLinks links={idea.links} tweet={idea.tweet} />

@@ -10,6 +10,7 @@ const usdCompact = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 const numCompact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+const countCompact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const numFull = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 const numFine = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
@@ -24,6 +25,12 @@ export function formatUsd(
   else text = opts.compact && abs >= 10_000 ? usdCompact.format(abs) : usdFull.format(abs);
   if (value < 0) return `-${text}`;
   return opts.signed && value > 0 ? `+${text}` : text;
+}
+
+/** A whole count (holders, trades): "1.2K", "35". */
+export function formatCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return NA;
+  return countCompact.format(value);
 }
 
 /** Small USD prices (memecoins) need more precision than cents. */

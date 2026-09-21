@@ -217,6 +217,11 @@ body {
   white-space: nowrap;
 }
 
+.topbar__hold {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .topbar__divider {
   width: 1px;
   height: 18px;
@@ -2724,6 +2729,11 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-right: 4px;
+}
+
+.token-card__reuse-coin {
+  color: var(--text);
+  font-weight: 500;
 }
 
 .feed__outcome--refused,

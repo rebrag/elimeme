@@ -44,6 +44,7 @@ const RULE_KEYS = [
   "pattern",
   "handles",
   "pair",
+  "fallbackPair",
   "keyword",
   "fallbackImage",
   "image",
@@ -68,6 +69,7 @@ const DEFAULT_KEYS = [
   "description",
   "maxPerHour",
   "maxPerDay",
+  "fallbackPair",
 ] as const satisfies readonly (keyof RawRulesDefaults)[];
 
 function parse(text: string): Document {
