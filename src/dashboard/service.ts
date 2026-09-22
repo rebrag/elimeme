@@ -10,7 +10,7 @@ import { readState, stateFile, type LaunchRecord, type RefusalRecord } from "../
 import { refusedImagePath, tokenImagePath } from "./images.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
-import type { DashboardStore } from "./store.js";
+import type { ChainLaunch, DashboardStore } from "./store.js";
 import type {
   FeesView,
   HoldingsView,
@@ -33,7 +33,13 @@ export interface PortfolioDeps {
   pairs: Pair[];
   /** Looks up trigger tweets (text, author, pictures); the bot's syndication fetcher in production. */
   tweets: ParentFetcher;
+  /** Every launch this wallet sent, read off the chain; the `ChainLaunchScanner` in production. */
+  chainLaunches: ChainLaunchSource;
   log: Logger;
+}
+
+export interface ChainLaunchSource {
+  launches(mode: "serve" | "revalidate"): Promise<ChainLaunch[]>;
 }
 
 /** The trigger tweet's id: from the URL the feed gave us, else the raw id (dry runs use synthetic ids). */
@@ -122,14 +128,73 @@ export function refusalId(r: Pick<RefusalRecord, "tweetId" | "ruleId">): string 
   return `${r.tweetId}:${r.ruleId}`;
 }
 
-/** The launches that produced a real token on chain, one per token address (latest record wins). */
-export function liveLaunches(launches: readonly LaunchRecord[]): LaunchRecord[] {
-  const byToken = new Map<string, LaunchRecord>();
+/**
+ * A launch the dashboard tracks, in the bot's record shape. One found only on chain has no tweet, rule or verdict
+ * on record, and carries its pair as the factory recorded it.
+ */
+export type TrackedLaunch =
+  (LaunchRecord & { origin: "bot" }) | (LaunchRecord & { origin: "chain"; pair: TokenView["pair"] });
+
+/** A launch read off the chain, in the shape of a bot record that has nothing but the token. */
+function fromChain(c: ChainLaunch): TrackedLaunch {
+  return {
+    origin: "chain",
+    pair: {
+      symbol: c.numeraire.symbol,
+      name: c.numeraire.name,
+      address: getAddress(c.numeraire.address),
+      decimals: c.numeraire.decimals,
+    },
+    tweetId: "",
+    tweetUrl: "",
+    handle: "",
+    ruleId: "",
+    pairSymbol: c.numeraire.symbol,
+    name: c.name,
+    ticker: c.ticker,
+    dryRun: false,
+    txHash: c.txHash,
+    tokenAddress: getAddress(c.token),
+    startedAt: c.launchedAt,
+    finishedAt: c.launchedAt,
+    elapsedMs: 0,
+    error: null,
+  };
+}
+
+/**
+ * The launches that produced a real token, one per token address, newest first: the bot's log (latest record
+ * wins), then every launch the chain shows this wallet sent that the log does not have.
+ */
+export function liveLaunches(launches: readonly LaunchRecord[], chain: readonly ChainLaunch[] = []): TrackedLaunch[] {
+  const byToken = new Map<string, TrackedLaunch>();
   for (const l of launches) {
     if (l.dryRun || l.error || !l.tokenAddress || !isAddress(l.tokenAddress)) continue;
-    byToken.set(l.tokenAddress.toLowerCase(), l);
+    byToken.set(l.tokenAddress.toLowerCase(), { ...l, origin: "bot" });
+  }
+  for (const c of chain) {
+    if (!byToken.has(c.token.toLowerCase())) byToken.set(c.token.toLowerCase(), fromChain(c));
   }
   return [...byToken.values()].sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+}
+
+/** A post link on x.com or twitter.com: the author's handle and the post id. */
+const TWEET_URL = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/;
+
+/**
+ * A chain-found launch's trigger tweet, taken from the X link in its token metadata (j7tracker and this bot both
+ * put the post there); the launch unchanged when it already has one or the metadata links no post.
+ */
+export function withMetadataTweet(launch: TrackedLaunch, asset: LongAsset | null): TrackedLaunch {
+  if (launch.origin !== "chain" || launch.tweetUrl || !asset) return launch;
+  const links = activePool(asset)?.base_token?.token_uri_data?.social_links ?? [];
+  for (const link of links) {
+    const m = TWEET_URL.exec(link.url);
+    if (link.label.toLowerCase() === "x" && m) {
+      return { ...launch, tweetUrl: link.url, tweetId: m[2] as string, handle: m[1] as string };
+    }
+  }
+  return launch;
 }
 
 export interface KnownAsset {
@@ -141,7 +206,7 @@ export interface KnownAsset {
 }
 
 interface TokenSources {
-  launch: LaunchRecord;
+  launch: TrackedLaunch;
   address: Address;
   pair: TokenView["pair"];
   asset: Settled<LongAsset | null>;
@@ -150,8 +215,8 @@ interface TokenSources {
 }
 
 /**
- * Joins the bot's launch log with long.xyz market data, creator-fee balances, on-chain balances and gas receipts
- * into the `Portfolio` the UI renders. Every external source is fetched independently and cached, so one flaky
+ * Joins the bot's launch log, plus the launches the chain shows this wallet sent from elsewhere, with long.xyz
+ * market data, creator-fee balances, on-chain balances and gas receipts into the `Portfolio` the UI renders. Every external source is fetched independently and cached, so one flaky
  * upstream degrades a field instead of the page.
  */
 export class PortfolioService {
@@ -197,11 +262,12 @@ export class PortfolioService {
     return (await this.refusals()).find((r) => refusalId(r) === id)?.reuse?.logoUrl;
   }
 
-  async liveLaunches(): Promise<LaunchRecord[]> {
-    return liveLaunches(await this.launches());
+  async liveLaunches(chainMode: "serve" | "revalidate" = "serve"): Promise<TrackedLaunch[]> {
+    const [launches, chain] = await Promise.all([this.launches(), this.d.chainLaunches.launches(chainMode)]);
+    return liveLaunches(launches, chain);
   }
 
-  async findLaunch(token: string): Promise<LaunchRecord | undefined> {
+  async findLaunch(token: string): Promise<TrackedLaunch | undefined> {
     if (!isAddress(token)) return undefined;
     const t = token.toLowerCase();
     return (await this.liveLaunches()).find((l) => l.tokenAddress?.toLowerCase() === t);
@@ -302,7 +368,8 @@ export class PortfolioService {
     return tracked;
   }
 
-  private pairFor(launch: LaunchRecord, asset: LongAsset | null): TokenView["pair"] {
+  private pairFor(launch: TrackedLaunch, asset: LongAsset | null): TokenView["pair"] {
+    if (launch.origin === "chain") return launch.pair;
     const known = this.d.pairs.find((p) => p.symbol === launch.pairSymbol);
     if (known)
       return { symbol: known.symbol, name: known.name, address: getAddress(known.address), decimals: known.decimals };
@@ -364,19 +431,21 @@ export class PortfolioService {
       if (f.refreshing) return { ok: false, error: "loading", pending: true };
       return { ok: false, error: f.error ?? "unavailable", pending: false };
     }
+    // A successful refresh clears the error, so one still set means the latest refresh failed. (Comparing errorAt
+    // with at instead would miss a failure landing in the same millisecond as the fetch before it.)
     const warning =
-      f.error !== null && f.errorAt > f.at
+      f.error !== null
         ? `showing figures from ${Math.round((now - f.at) / 60_000)} min ago; the last refresh failed: ${f.error}`
         : null;
     return { ok: true, value: f.value, warning };
   }
 
-  private asset(launch: LaunchRecord, address: Address, mode: Mode): Promise<Settled<LongAsset | null>> {
+  private asset(launch: TrackedLaunch, address: Address, mode: Mode): Promise<Settled<LongAsset | null>> {
     const ttl = refreshIntervalMs(launch.finishedAt, Date.now());
     return this.figure(this.assetCache, address.toLowerCase(), ttl, () => this.d.api.getAssetDetails(address), mode);
   }
 
-  private fees(launch: LaunchRecord, address: Address, mode: Mode): Promise<Settled<BuilderFees>> {
+  private fees(launch: TrackedLaunch, address: Address, mode: Mode): Promise<Settled<BuilderFees>> {
     const ttl = refreshIntervalMs(launch.finishedAt, Date.now());
     return this.figure(
       this.feesCache,
@@ -514,8 +583,10 @@ export class PortfolioService {
 
   private async build(modes: Modes): Promise<Portfolio> {
     const launches = await this.launches();
-    const live = liveLaunches(launches);
-    const withTx = launches.filter((l) => !l.dryRun && l.txHash);
+    const live = await this.liveLaunches(modes === REVALIDATE ? "revalidate" : "serve");
+    // Gas counts every launch transaction this wallet paid for: the bot's (failed ones too), and the ones found on
+    // chain that the bot never logged.
+    const withTx = [...launches.filter((l) => !l.dryRun && l.txHash), ...live.filter((l) => l.origin === "chain")];
 
     const [ethUsd, ethBalanceWei, launchGas, refused, sources] = await Promise.all([
       this.d.prices.get(),
@@ -525,12 +596,11 @@ export class PortfolioService {
       mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
         const address = getAddress(launch.tokenAddress as string);
         const mode = modes(address);
-        const [asset, fees, tweet] = await Promise.all([
-          this.asset(launch, address, mode),
-          this.fees(launch, address, mode),
-          this.tweet(launch),
-        ]);
-        return { launch, address, pair: this.pairFor(launch, asset.ok ? asset.value : null), asset, fees, tweet };
+        const [asset, fees] = await Promise.all([this.asset(launch, address, mode), this.fees(launch, address, mode)]);
+        const value = asset.ok ? asset.value : null;
+        const tracked = withMetadataTweet(launch, value);
+        const tweet = await this.tweet(tracked);
+        return { launch: tracked, address, pair: this.pairFor(tracked, value), asset, fees, tweet };
       }),
     ]);
 
@@ -720,7 +790,7 @@ export class PortfolioService {
       imageUrl: tokenImagePath(s.address),
       pair: s.pair,
       links: {
-        tweet: s.launch.tweetUrl,
+        tweet: s.launch.tweetUrl || null,
         long: longTokenUrl(s.address),
         explorer: txHash ? `${ROBINHOOD_EXPLORER_URL}/tx/${txHash}` : `${ROBINHOOD_EXPLORER_URL}/address/${s.address}`,
         x: xLink && xLink !== s.launch.tweetUrl ? xLink : null,
@@ -730,6 +800,7 @@ export class PortfolioService {
         startedAt: s.launch.startedAt,
         handle: s.launch.handle,
         gasWei: gas === null || gas === undefined ? null : gas.toString(),
+        origin: s.launch.origin,
       },
       market,
       fees,

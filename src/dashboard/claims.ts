@@ -90,7 +90,7 @@ export class ClaimService {
     if (!isAddress(tokenAddress)) throw new ClaimError("Invalid token address", 404, "invalid_address");
     const token = getAddress(tokenAddress);
     const launch = await this.d.portfolio.findLaunch(token);
-    if (!launch) throw new ClaimError("This token was not launched by the bot", 404, "unknown_token");
+    if (!launch) throw new ClaimError("This wallet did not launch this token", 404, "unknown_token");
 
     const pending = this.d.store.pendingClaimFor(token);
     if (pending) {

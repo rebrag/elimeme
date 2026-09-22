@@ -7,7 +7,7 @@ import type { ClaimRecord, SwapRecord, TweetView } from "./types.js";
 /**
  * The dashboard's own persistence, kept apart from the bot's state.json (which the bot process owns and rewrites).
  * Holds what is expensive or impossible to recompute: transaction receipts (gas paid), the claim and swap
- * histories, and the last good ETH price.
+ * histories, the last good ETH price, and the wallet's launches read off the chain (with where that scan got to).
  */
 
 const address = z
@@ -80,6 +80,26 @@ const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
   fetchedAt: z.string(),
 });
 
+const ChainLaunchSchema = z.object({
+  token: address,
+  txHash: hex,
+  blockNumber: uint,
+  launchedAt: z.string(),
+  name: z.string(),
+  ticker: z.string(),
+  numeraire: z.object({ address, symbol: z.string(), name: z.string(), decimals: z.number().int() }),
+});
+export type ChainLaunch = z.infer<typeof ChainLaunchSchema>;
+
+/** The wallet's launches as read off the chain, and the last block the scan covered, so it resumes from there. */
+const ChainLaunchLogSchema = z.object({
+  /** The launching wallet the scan filtered on; a log kept for another wallet is started over. */
+  creator: address,
+  scannedTo: uint,
+  launches: z.array(ChainLaunchSchema),
+});
+export type ChainLaunchLog = z.infer<typeof ChainLaunchLogSchema>;
+
 /**
  * Loose on purpose: a build that predates a field must carry it through untouched rather than drop it on its next
  * write, since more than one checkout (worktrees, an older dashboard left running) can share this file.
@@ -93,6 +113,7 @@ const DashboardStateSchema = z
     ethUsd: z.object({ price: z.number(), fetchedAt: z.string() }).nullable().default(null),
     /** Trigger tweets by id; posts do not change, so they are fetched once. */
     tweets: z.record(z.string(), TweetSchema).default({}),
+    chainLaunches: ChainLaunchLogSchema.nullable().default(null),
   })
   .loose();
 type DashboardState = z.infer<typeof DashboardStateSchema>;
@@ -101,7 +122,15 @@ const MAX_CLAIMS = 500;
 const MAX_SWAPS = 500;
 
 export class DashboardStore {
-  private state: DashboardState = { version: 1, receipts: {}, claims: [], swaps: [], ethUsd: null, tweets: {} };
+  private state: DashboardState = {
+    version: 1,
+    receipts: {},
+    claims: [],
+    swaps: [],
+    ethUsd: null,
+    tweets: {},
+    chainLaunches: null,
+  };
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly dir: string) {}
@@ -217,6 +246,15 @@ export class DashboardStore {
     this.state.tweets[tweet.id] = record;
     this.scheduleWrite();
     return record;
+  }
+
+  get chainLaunches(): ChainLaunchLog | null {
+    return this.state.chainLaunches;
+  }
+
+  setChainLaunches(log: ChainLaunchLog): void {
+    this.state.chainLaunches = log;
+    this.scheduleWrite();
   }
 
   get ethUsd(): { price: number; fetchedAt: string } | null {

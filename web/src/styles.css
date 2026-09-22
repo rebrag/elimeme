@@ -1850,6 +1850,8 @@ body {
 }
 
 .fact__path {
+  /* Block even when it sits inside a line of text: an inline box never truncates, and the nowrap would overflow. */
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -156,6 +156,9 @@ export interface VerdictView {
   hook: string | null;
 }
 
+/** Where the dashboard learned of a launch: the bot's own log, or the chain (launched from this wallet elsewhere). */
+export type LaunchOrigin = "bot" | "chain";
+
 export interface TokenView {
   address: Address;
   ticker: string;
@@ -163,8 +166,20 @@ export interface TokenView {
   /** Dashboard-relative URL of the logo, served through the image proxy so the browser never meets Cloudflare. */
   imageUrl: string;
   pair: { symbol: string; name: string; address: Address; decimals: number };
-  links: { tweet: string; long: string; explorer: string; x: string | null };
-  launch: { txHash: Hex | null; startedAt: string; handle: string; gasWei: string | null };
+  /** `tweet` is null for a launch with no trigger tweet on record (see `launch.origin`). */
+  links: { tweet: string | null; long: string; explorer: string; x: string | null };
+  launch: {
+    txHash: Hex | null;
+    startedAt: string;
+    /** The trigger tweet's author; empty for a launch with no trigger tweet on record. */
+    handle: string;
+    gasWei: string | null;
+    /**
+     * `bot`: the bot launched it and logged it. `chain`: launched from this wallet by something else (j7tracker,
+     * the long.xyz app) and found on chain; its tweet is the one the token's metadata links to, if any.
+     */
+    origin: LaunchOrigin;
+  };
   market: MarketView | null;
   fees: FeesView | null;
   holdings: HoldingsView;

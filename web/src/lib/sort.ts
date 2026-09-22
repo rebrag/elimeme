@@ -75,7 +75,7 @@ export function sortValue(token: TokenView, key: SortKey): SortValue {
     case "pair":
       return token.pair.symbol.toLowerCase();
     case "handle":
-      return token.launch.handle.toLowerCase();
+      return token.launch.handle ? token.launch.handle.toLowerCase() : null;
     case "price":
       return token.market?.priceUsd ?? null;
     case "priceChange":
