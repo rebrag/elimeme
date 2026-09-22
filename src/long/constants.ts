@@ -2,6 +2,8 @@
  * Constants lifted from the app.long.xyz front-end bundle (Sept 2026).
  * If long.xyz rotates any of these, the startup checklist will fail loudly.
  */
+import { parseAbiItem } from "viem";
+
 export const LONG_API_URL = "https://api.long.xyz/v1";
 export const LONG_API_KEY = "lxyz_49534dc2febae30294149790a8152f44bf915ebbe0332213";
 
@@ -12,6 +14,15 @@ export const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11" a
 
 /** long.xyz's own launch factory on Robinhood Chain (unverified contract). */
 export const LAUNCH_FACTORY_ADDRESS = "0x1eef016f22a943abc7dd11422edee9d235942104" as const;
+
+/**
+ * Emitted by the factory once per launch, with the launching wallet as an indexed topic, so a filtered
+ * `eth_getLogs` lists every coin one wallet launched, whatever sent it. The signature is openchain.xyz's (from a
+ * verified contract); the struct's field names are ours, and only the ones read here are given meaningful names.
+ */
+export const LAUNCH_METADATA_EVENT = parseAbiItem(
+  "event LaunchMetadata(address indexed asset, address indexed creator, (address numeraire, address integrator, address initializer, address field3, address field4, address field5, address field6, uint256 field7, uint256 field8, string name, string symbol, string tokenURI) meta)",
+);
 export const INTEGRATOR_ADDRESS = "0x92d435C96E63c43E12d6D0AB28f6b0B04072F765" as const;
 export const WRAPPED_NATIVE_TOKEN = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73" as const;
 

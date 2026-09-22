@@ -20,7 +20,7 @@ function token(over: {
     imageUrl: "",
     pair: { symbol: "TSLA", name: "Tesla", address, decimals: 18 },
     links: { tweet: "https://x.com/a/status/1", long: "", explorer: "", x: null },
-    launch: { txHash: null, startedAt: over.startedAt, handle: "a", gasWei: over.gasWei ?? null },
+    launch: { txHash: null, startedAt: over.startedAt, handle: "a", gasWei: over.gasWei ?? null, origin: "bot" },
     market:
       over.marketCapUsd === undefined
         ? null

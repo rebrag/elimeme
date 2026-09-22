@@ -12,7 +12,7 @@ function token(ticker: string, unclaimedUsd: number | null, raw: string, claim: 
     imageUrl: "",
     pair: { symbol: "TSLA", name: "Tesla", address, decimals: 18 },
     links: { tweet: "", long: "", explorer: "", x: null },
-    launch: { txHash: null, startedAt: "2026-01-01T00:00:00Z", handle: "a", gasWei: null },
+    launch: { txHash: null, startedAt: "2026-01-01T00:00:00Z", handle: "a", gasWei: null, origin: "bot" },
     market: null,
     fees: {
       available: true,

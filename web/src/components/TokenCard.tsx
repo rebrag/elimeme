@@ -74,12 +74,21 @@ function LaunchedCard({ token, onClaimed, explorerBase }: { token: TokenView } &
               {token.pair.symbol}
             </span>
             {token.verdict && <ScoreBadge verdict={token.verdict} />}
+            {token.launch.origin === "chain" && (
+              <span
+                className="badge"
+                title="Launched from this wallet outside the bot (j7tracker, the long.xyz app, ...); found on chain"
+              >
+                manual
+              </span>
+            )}
           </div>
           <p className="token-card__name" title={token.name}>
             {token.name}
           </p>
           <p className="token-card__meta">
-            @{token.launch.handle} · {timeAgo(token.launch.startedAt)}
+            {token.launch.handle && `@${token.launch.handle} · `}
+            {timeAgo(token.launch.startedAt)}
             {token.market?.status && (
               <>
                 {" · "}

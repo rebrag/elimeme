@@ -20,6 +20,7 @@ import { LongApi } from "../long/api.js";
 import { logPacerHolds } from "../long/pacer.js";
 import { createClients } from "../long/chain.js";
 import { BotService } from "./bots.js";
+import { ChainLaunchScanner } from "./chain-launches.js";
 import { ClaimService } from "./claims.js";
 import { TokenImageProxy } from "./images.js";
 import { EthUsdSource } from "./prices.js";
@@ -40,6 +41,13 @@ async function main(): Promise<void> {
   const pairs = await loadPairs();
   const prices = new EthUsdSource(store, log);
   const wallet = clients.account.address;
+  const chainLaunches = new ChainLaunchScanner({
+    publicClient: clients.publicClient,
+    wallet,
+    store,
+    pairs,
+    log: log.child({ mod: "chain-launches" }),
+  });
   const portfolio = new PortfolioService({
     publicClient: clients.publicClient,
     wallet,
@@ -49,6 +57,7 @@ async function main(): Promise<void> {
     prices,
     pairs,
     tweets: new SyndicationParentFetcher(log),
+    chainLaunches,
     log,
   });
   const queue = new TxQueue();

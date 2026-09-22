@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Address, PublicClient } from "viem";
+import type { Address, Hex, PublicClient } from "viem";
 import type { Pair } from "../src/config/pairs.js";
 import { refreshIntervalMs, PortfolioService, tweetIdFromLaunch } from "../src/dashboard/service.js";
-import { DashboardStore } from "../src/dashboard/store.js";
+import { DashboardStore, type ChainLaunch } from "../src/dashboard/store.js";
 import type { EthUsdSource } from "../src/dashboard/prices.js";
 import type { ParentTweet } from "../src/feed/types.js";
 import type { LongApi } from "../src/long/api.js";
@@ -24,6 +24,34 @@ const assetFixture = JSON.parse(readFileSync(new URL("./fixtures/long-asset.json
 };
 
 const pairs: Pair[] = [{ symbol: "RBLX", name: "Roblox", kind: "stock", address: NUMERAIRE, decimals: 18 }];
+
+const OTHER = "0x977eB5EB7A8b99973C88b8de27bD9069E9fE1E18" as Address;
+const OTHER_TX = "0x2a1319d8793dc512522210e1cb3c044e1bd9adb2a7aee3abf906703cb9546722" as Hex;
+const OTHER_TWEET_URL = "https://x.com/Forkfund/status/2102483653871694022";
+
+/** The asset fixture re-dressed as the j7tracker launch, whose metadata links `socialUrl` as its X link. */
+function otherAssetFixture(socialUrl = OTHER_TWEET_URL): unknown {
+  const asset = structuredClone(assetFixture.result) as {
+    asset_address: string;
+    auction_pool: { base_token: { token_uri_data: { social_links: { label: string; url: string }[] } } };
+  };
+  asset.asset_address = OTHER;
+  asset.auction_pool.base_token.token_uri_data.social_links = [{ label: "X", url: socialUrl }];
+  return asset;
+}
+
+function chainLaunch(over: Partial<ChainLaunch>): ChainLaunch {
+  return {
+    token: OTHER,
+    txHash: OTHER_TX,
+    blockNumber: "69915771",
+    launchedAt: "2026-09-22T19:45:23.000Z",
+    name: "First Life on Mars",
+    ticker: "ALIEN",
+    numeraire: { address: NUMERAIRE, symbol: "RBLX", name: "Roblox", decimals: 18 },
+    ...over,
+  };
+}
 
 function launch(over: Record<string, unknown>) {
   return {
@@ -118,7 +146,9 @@ describe("PortfolioService", () => {
     store = new DashboardStore(dir);
     await store.load();
     const api = {
-      getAssetDetails: vi.fn(() => Promise.resolve(LongAssetSchema.parse(assetFixture.result))),
+      getAssetDetails: vi.fn((address: string) =>
+        Promise.resolve(LongAssetSchema.parse(address === OTHER ? otherAssetFixture() : assetFixture.result)),
+      ),
       getBuilderFees: vi.fn(() =>
         Promise.resolve(
           BuilderFeesSchema.parse({
@@ -135,11 +165,9 @@ describe("PortfolioService", () => {
     };
     const publicClient = {
       getBalance: vi.fn(() => Promise.resolve(10n ** 16n)),
-      multicall: vi.fn(() =>
-        Promise.resolve([
-          { status: "success", result: 10n ** 18n },
-          { status: "success", result: 0n },
-        ]),
+      // The wallet holds 1 RIA and none of anything else.
+      multicall: vi.fn(({ contracts }: { contracts: { address: string }[] }) =>
+        Promise.resolve(contracts.map((c) => ({ status: "success", result: c.address === TOKEN ? 10n ** 18n : 0n }))),
       ),
       getTransactionReceipt: vi.fn(() =>
         Promise.resolve({ gasUsed: 100n, effectiveGasPrice: 2n, status: "success", blockNumber: 1n }),
@@ -157,6 +185,9 @@ describe("PortfolioService", () => {
         }),
       ),
     };
+    // What the chain scan has found; empty unless a test puts launches there.
+    const chain: ChainLaunch[] = [];
+    const chainLaunches = { launches: vi.fn((_mode: "serve" | "revalidate") => Promise.resolve(chain)) };
     const service = new PortfolioService({
       publicClient: publicClient as unknown as PublicClient,
       wallet: WALLET,
@@ -166,6 +197,7 @@ describe("PortfolioService", () => {
       prices: { get: () => Promise.resolve(2000) } as unknown as EthUsdSource,
       pairs,
       tweets: tweets,
+      chainLaunches,
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
     });
     /**
@@ -178,15 +210,66 @@ describe("PortfolioService", () => {
       service.invalidate();
       return { first, portfolio: await service.getPortfolio() };
     };
-    return { service, api, publicClient, tweets, store, settled };
+    return { service, api, publicClient, tweets, store, chain, chainLaunches, settled };
   }
+
+  it("gives a launch the chain shows this wallet sent a card of its own, and leaves the bot's own to its record", async () => {
+    const h = await harness();
+    h.chain.push(
+      // The bot's own launch, which the scan finds too: the bot's record (tweet, rule, verdict) is the one shown.
+      chainLaunch({ token: TOKEN, txHash: TX, ticker: "RIA", launchedAt: "2026-09-13T02:00:54.000Z" }),
+      // Launched from j7tracker with the same key; the bot never saw it.
+      chainLaunch({}),
+    );
+    const { portfolio } = await h.settled();
+    expect(portfolio.tokens.map((t) => [t.ticker, t.launch.origin])).toEqual([
+      ["ALIEN", "chain"],
+      ["RIA", "bot"],
+    ]);
+    const alien = portfolio.tokens[0]!;
+    expect(alien).toMatchObject({
+      address: OTHER,
+      name: "First Life on Mars",
+      pair: { symbol: "RBLX", name: "Roblox", address: NUMERAIRE, decimals: 18 },
+      verdict: null,
+      errors: [],
+      // The post the token metadata links to stands in for the trigger tweet the bot would have recorded.
+      links: { tweet: OTHER_TWEET_URL, x: null, explorer: `https://robinhoodchain.blockscout.com/tx/${OTHER_TX}` },
+      launch: { handle: "Forkfund", startedAt: "2026-09-22T19:45:23.000Z", txHash: OTHER_TX, gasWei: "200" },
+      tweet: { id: "2102483653871694022" },
+      fees: { unclaimedUsd: 2.81 },
+    });
+    expect(portfolio.tokens[1]?.links.tweet).toBe(TWEET_URL);
+    // Its launch gas counts toward the wallet's spend next to the bot's.
+    expect(portfolio.summary).toMatchObject({ tokenCount: 2, gasWeiLaunches: "400" });
+    // Claims, fee refreshes and the logo proxy accept it like any bot launch.
+    expect((await h.service.findLaunch(OTHER.toLowerCase()))?.origin).toBe("chain");
+    expect((await h.service.knownAssets()).get(OTHER.toLowerCase())).toMatchObject({ symbol: "ALIEN", kind: "token" });
+  });
+
+  it("shows a chain-found launch without a tweet when its metadata links no post, and rescans on Refresh", async () => {
+    const h = await harness();
+    h.chain.push(chainLaunch({}));
+    h.api.getAssetDetails.mockImplementation(() =>
+      Promise.resolve(LongAssetSchema.parse(otherAssetFixture("https://example.com/not-a-post"))),
+    );
+    const { portfolio } = await h.settled();
+    const alien = portfolio.tokens.find((t) => t.address === OTHER)!;
+    expect(alien.links.tweet).toBeNull();
+    expect(alien.links.x).toBe("https://example.com/not-a-post");
+    expect(alien.launch.handle).toBe("");
+    expect(alien.tweet).toBeNull();
+    expect(h.chainLaunches.launches).not.toHaveBeenCalledWith("revalidate");
+    await h.service.getPortfolio(true);
+    expect(h.chainLaunches.launches).toHaveBeenCalledWith("revalidate");
+  });
 
   it("joins the launch log with long.xyz, the chain and the trigger tweet", async () => {
     const h = await harness();
     // long.xyz takes a moment to answer, as it does for real; the first read must not wait for it.
     const fees = h.api.getBuilderFees.getMockImplementation()!;
     h.api.getBuilderFees.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve(fees()), 0)) as ReturnType<typeof fees>,
+      () => new Promise((resolve) => setTimeout(() => resolve(fees()), 0)),
     );
     const { first, portfolio } = await h.settled();
     // The first read did not wait for long.xyz: the card was there with its figures on the way.
