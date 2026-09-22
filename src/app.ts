@@ -14,6 +14,7 @@ import type { BotMode, CheckResult, Settings, SettingsSeeds, VersionInfo } from 
 import { logger } from "./logger.js";
 import { createClients } from "./long/chain.js";
 import { LongApi } from "./long/api.js";
+import { logPacerHolds } from "./long/pacer.js";
 import { PrivySession } from "./long/privy.js";
 import { LaunchFactory } from "./long/factory.js";
 import { Launcher } from "./long/launch.js";
@@ -86,6 +87,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
   let rules = await loadRules(env.RULES_FILE);
   const clients = createClients(env.HOT_WALLET_PRIVATE_KEY, env.ROBINHOOD_RPC_URL);
   const api = new LongApi();
+  logPacerHolds(log);
   const privy = new PrivySession(clients.account, env.CACHE_DIR, log);
   await privy.loadCache();
   const factory = new LaunchFactory(clients.publicClient);
@@ -174,7 +176,7 @@ export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResu
   push(
     "rules",
     true,
-    `${app.rules.rules.length} rule(s): ${app.rules.rules.map((r) => `${r.id}->${r.pair.symbol}`).join(", ")}`,
+    `${app.rules.rules.length} rule(s): ${app.rules.rules.map((r) => `${r.id}->${r.autoPair ? `auto|${r.pair.symbol}` : r.pair.symbol}`).join(", ")}`,
   );
 
   try {
@@ -208,8 +210,12 @@ export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResu
   }
 
   try {
-    const { status, indexed } = await app.api.getAsset(KNOWN_ASSET_ADDRESS);
-    push("long-api", status === 200 && indexed, `GET ${LONG_API_URL}/assets/<$AI> -> ${status}, indexed=${indexed}`);
+    const { status, indexed, challenged } = await app.api.getAsset(KNOWN_ASSET_ADDRESS);
+    push(
+      "long-api",
+      status === 200 && indexed,
+      `GET ${LONG_API_URL}/assets/<$REUNIFY> -> ${status}, indexed=${indexed}${challenged ? " (Cloudflare rate limit; this process is holding off)" : ""}`,
+    );
   } catch (err) {
     push("long-api", false, (err as Error).message);
   }

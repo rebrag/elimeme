@@ -46,7 +46,8 @@ export function HowItWorks({ settings, rules, here }: Props) {
         {rules ? ` (${list.length} rules: ${accounts} by account, ${keywords} by keyword pattern)` : ""}. Replies,
         quotes and retweets only count for rules that opt in; a rule can also require an image, a meme (one Claude
         vision call, ≈ {formatCost(vision)}, spent on every matching tweet whether or not it launches), or a minimum
-        number of words.
+        number of words, and can set its own funny score bar (<span className="mono">minScore</span>; 0 means the judge
+        never refuses it).
       </li>
       <li>
         <b>Limits.</b> One coin per author every {d.cooldownMinutes ?? 10} min and per rule every{" "}

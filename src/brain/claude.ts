@@ -3,7 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { TweetEvent } from "../feed/types.js";
 import type { Pair } from "../config/pairs.js";
-import { dossierFor } from "../config/dossiers.js";
+import { DOSSIERS, dossierFor } from "../config/dossiers.js";
 import { live, type Live } from "../config/settings.js";
 import type { ImageBytes } from "./images.js";
 
@@ -55,6 +55,30 @@ export const CoinIdeaSchema = z.object({
     ),
 });
 export type CoinIdea = z.infer<typeof CoinIdeaSchema>;
+
+/** The same idea plus the namer's pair pick, for rules that leave the pair to it. */
+export const AutoCoinIdeaSchema = CoinIdeaSchema.extend({
+  pair: z
+    .string()
+    .describe(
+      'The symbol of the chosen pair exactly as offered, or "none" when no offered company or asset is what the post is about',
+    ),
+});
+
+/** Either the rule's pair, or the pairs the namer may pick from and the one used when it picks none. */
+export type Pairing = { mode: "fixed"; pair: Pair } | { mode: "auto"; choices: Pair[]; fallback: Pair };
+
+export type PairSource = "rule" | "chosen" | "fallback";
+
+/** The namer's answer: the idea and the pair it was named against. */
+export interface NamedCoin {
+  idea: CoinIdea;
+  pair: Pair;
+  /** The rule's pair, the namer's pick, or the fallback (it picked none, or something not offered). */
+  pairSource: PairSource;
+  /** What the namer wrote for the pair, for the log; null when the rule fixed it. */
+  pick: string | null;
+}
 
 export const ImageCheckSchema = z.object({
   isAnimal: z.boolean().describe("True if the image prominently features a real or cartoon animal"),
@@ -117,8 +141,39 @@ When launch is false, still fill ticker, name and joke with your best candidate 
 
 You will receive: the tweet, sometimes the post it replies to or quotes, the paired company's stock symbol and name, and a short dossier about that company (logo, products, CEO, running jokes). Use the dossier heavily; it is where the jokes are. Output only the structured object.`;
 
+/**
+ * Appended to the system prompt when the rule leaves the pair to the namer: how to choose, the pairs on offer,
+ * and every dossier (they are static, so the whole block is cached across calls).
+ */
+export function autoPairSection(choices: Pair[]): string {
+  const list = choices.map((p) => `- ${p.symbol}: ${p.name}`).join("\n");
+  const dossiers = choices
+    .filter((p) => DOSSIERS[p.symbol] !== undefined)
+    .map((p) => `${p.symbol}: ${DOSSIERS[p.symbol]}`)
+    .join("\n");
+  return `Choosing the pair. Under this rule the company is not fixed: you choose the pair from the list below, first, then name the coin against it exactly as above. Pick the company or asset the post is actually about, or whose product, CEO or running joke the post plainly lands on: a post about ChatGPT goes to OPENAIx1L, about a Cybertruck to TSLA, about gold to GLD, about the whole market to SPY. The post has to earn the pair, and the author does not: who wrote it never chooses the pair. A founder's own company is the pair only when the post is about that company, its product, its chain or its rivals; the same founder posting about lunch, the weekend or a random thought has no company in it, however well their dossier fits them, and a passing mention is not enough either. When nothing on the list fits, answer "none" for pair; the coin then pairs with the fallback named in the message, which is a memecoin and not a company, so the joke has to come from the post's own subject or the author's public persona, and it must still stand alone with zero context. Do not force a company onto a post to avoid the fallback, and do not take the fallback when a listed company plainly fits.
+
+Pairs you may choose (symbol: name):
+${list}
+
+Dossiers for the pairs that have one; for the rest, use what you know about the company:
+${dossiers}`;
+}
+
+/** The namer's pick as a pair: "none", blank, or a symbol that was not offered all mean the fallback. */
+export function resolveChosenPair(
+  pick: string,
+  choices: Pair[],
+  fallback: Pair,
+): { pair: Pair; pairSource: PairSource } {
+  const symbol = pick.trim().replace(/^\$/, "").toUpperCase();
+  if (symbol === "" || symbol === "NONE") return { pair: fallback, pairSource: "fallback" };
+  const pair = choices.find((p) => p.symbol.toUpperCase() === symbol);
+  return pair ? { pair, pairSource: "chosen" } : { pair: fallback, pairSource: "fallback" };
+}
+
 export interface CoinNamer {
-  coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea>;
+  coinIdea(tweet: TweetEvent, pairing: Pairing, hint?: string): Promise<NamedCoin>;
   inspectImage(image: ImageBytes): Promise<ImageCheck>;
 }
 
@@ -129,7 +184,7 @@ function mediaType(mime: string): ImageMediaType {
   return (IMAGE_MEDIA_TYPES.has(mime) ? mime : "image/jpeg") as ImageMediaType;
 }
 
-export function coinIdeaPrompt(tweet: TweetEvent, pair: Pair, hint?: string): string {
+export function coinIdeaPrompt(tweet: TweetEvent, pairing: Pairing, hint?: string): string {
   const lines = [`Tweet by @${tweet.authorHandle} (${tweet.authorName}):`, `"""${tweet.text}"""`];
   if (tweet.mediaUrls.length > 0) lines.push(`The tweet has ${tweet.mediaUrls.length} image(s).`);
   const p = tweet.parent;
@@ -139,8 +194,16 @@ export function coinIdeaPrompt(tweet: TweetEvent, pair: Pair, hint?: string): st
     lines.push(p.text ? `"""${p.text}"""` : "(parent text unavailable)");
     if (p.mediaUrls.length > 0) lines.push(`The parent post has ${p.mediaUrls.length} image(s).`);
   }
-  lines.push(`Paired stock: ${pair.symbol} (${pair.name}).`);
-  lines.push(`Dossier: ${dossierFor(pair.symbol, pair.name)}`);
+  if (pairing.mode === "fixed") {
+    const { pair } = pairing;
+    lines.push(`Paired stock: ${pair.symbol} (${pair.name}).`);
+    lines.push(`Dossier: ${dossierFor(pair.symbol, pair.name)}`);
+  } else {
+    const { fallback } = pairing;
+    lines.push(
+      `Pair: choose it from the list in your instructions and answer with its symbol. If none fits, answer "none" and the coin pairs with ${fallback.symbol} (${fallback.name}), a memecoin with no company behind it.`,
+    );
+  }
   if (hint) lines.push(`Rule theme hint: ${hint}.`);
   return lines.join("\n");
 }
@@ -162,19 +225,42 @@ export class Brain implements CoinNamer {
     this.client = new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 });
   }
 
-  async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea> {
+  async coinIdea(tweet: TweetEvent, pairing: Pairing, hint?: string): Promise<NamedCoin> {
+    const prompt = coinIdeaPrompt(tweet, pairing, hint);
+    if (pairing.mode === "fixed") {
+      const system = [
+        { type: "text" as const, text: NAMER_SYSTEM_PROMPT, cache_control: { type: "ephemeral" as const } },
+      ];
+      const out = await this.name(CoinIdeaSchema, system, prompt);
+      return { idea: tidyIdea(out), pair: pairing.pair, pairSource: "rule", pick: null };
+    }
+    // The pair list and dossiers ride in a second cached block, so the cache still covers them.
+    const system = [
+      { type: "text" as const, text: NAMER_SYSTEM_PROMPT },
+      { type: "text" as const, text: autoPairSection(pairing.choices), cache_control: { type: "ephemeral" as const } },
+    ];
+    const { pair: pick, ...idea } = await this.name(AutoCoinIdeaSchema, system, prompt);
+    const { pair, pairSource } = resolveChosenPair(pick, pairing.choices, pairing.fallback);
+    return { idea: tidyIdea(idea), pair, pairSource, pick };
+  }
+
+  private async name<T extends z.ZodType>(
+    schema: T,
+    system: Anthropic.TextBlockParam[],
+    prompt: string,
+  ): Promise<z.infer<T>> {
     const res = await this.client.messages.parse({
       model: live(this.model),
       max_tokens: 1024,
-      system: [{ type: "text", text: NAMER_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-      output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
-      messages: [{ role: "user", content: coinIdeaPrompt(tweet, pair, hint) }],
+      system,
+      output_config: { effort: "low", format: zodOutputFormat(schema) },
+      messages: [{ role: "user", content: prompt }],
     });
     if (res.stop_reason === "refusal") {
       throw new Error(`Claude refused coin naming: ${res.stop_details?.explanation ?? "no explanation"}`);
     }
     if (!res.parsed_output) throw new Error("Claude returned no parsable coin idea");
-    return tidyIdea(res.parsed_output);
+    return res.parsed_output;
   }
 
   /**

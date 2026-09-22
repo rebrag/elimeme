@@ -4,6 +4,7 @@ import type { ClaimRecord } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
 import { BotPanel } from "./components/BotPanel.js";
 import { BottomNav } from "./components/BottomNav.js";
+import { ClaimAllPanel } from "./components/ClaimAllPanel.js";
 import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
@@ -25,6 +26,7 @@ import { usePortfolio } from "./hooks/usePortfolio.js";
 import { useRules } from "./hooks/useRules.js";
 import { useSettings } from "./hooks/useSettings.js";
 import { useSwaps } from "./hooks/useSwaps.js";
+import { claimableRows } from "./lib/claims.js";
 import { rulesCostInput } from "./lib/costs.js";
 import { DEFAULT_DIRECTION, isSortKey, sortTokens, type SortDirection, type SortKey } from "./lib/sort.js";
 import { DESKTOP_QUERY, effectiveView, isQuadrant, loadView, saveView, type Quadrant, type View } from "./lib/views.js";
@@ -96,6 +98,8 @@ export function App() {
   const reloadSwaps = swaps.reload;
   useEffect(() => void reloadSwaps(), [reloadSwaps, data?.summary.generatedAt]);
   const closeConvert = useCallback(() => setConvertOpenedAt(null), []);
+  const [claimAllOpen, setClaimAllOpen] = useState(false);
+  const closeClaimAll = useCallback(() => setClaimAllOpen(false), []);
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSettings = useCallback(() => setDialog("settings"), []);
   const openHelp = useCallback(() => setDialog("help"), []);
@@ -148,6 +152,8 @@ export function App() {
 
   const tokens = useMemo(() => (data ? sortTokens(data.tokens, sort.key, sort.direction) : []), [data, sort]);
   const convertible = data ? holdingsOf(data).length > 0 || swaps.pendingByToken.size > 0 : false;
+  const claimable = data ? claimableRows(data, claims).length > 0 : false;
+  const claiming = claims.some((c) => c.status === "pending");
 
   const rulesHint = rules.view
     ? `${rules.view.rules.length} rules${rules.view.resolved.ok ? "" : " · file rejected"}`
@@ -173,6 +179,9 @@ export function App() {
         updatedAt={updatedAt}
         refreshing={refreshing}
         onRefresh={() => void refresh()}
+        onClaimAll={() => setClaimAllOpen(true)}
+        claimable={claimable}
+        claiming={claiming}
         onConvert={() => setConvertOpenedAt(Date.now())}
         convertible={convertible}
         converting={swaps.pendingByToken.size > 0}
@@ -282,6 +291,15 @@ export function App() {
 
       <BottomNav view={effective} desktop={desktop} onSelect={onSelectView} />
 
+      {claimAllOpen && data && (
+        <ClaimAllPanel
+          portfolio={data}
+          claims={claims}
+          explorerBase={EXPLORER}
+          onProgress={onClaimed}
+          onClose={closeClaimAll}
+        />
+      )}
       {convertOpenedAt !== null && data && (
         <ConvertPanel
           portfolio={data}

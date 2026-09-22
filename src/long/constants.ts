@@ -56,8 +56,11 @@ export function fetchMetadata(site: "same-site" | "cross-site"): Record<string, 
 export const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
-/** A known long.xyz launch ($AI, paired with NVDA) used as a read-only probe target. */
-export const KNOWN_ASSET_ADDRESS = "0x2e8c31162b855a2ffa90f6f8634643ad6f111e18" as const;
+/**
+ * A launch of this bot's ($REUNIFY, paired with DJT, 2026-09-13) used as a read-only probe target. It was the $AI
+ * pair's address until long.xyz stopped serving that one as an asset (404 since 2026-09-20).
+ */
+export const KNOWN_ASSET_ADDRESS = "0xDA6A3299952dC87f0f50b41aA8AE77A6c38a1e18" as const;
 
 /** Ticker rule enforced by the app before prepare-launch. */
 export const TICKER_REGEX = /^[A-Z]{1,15}$/;

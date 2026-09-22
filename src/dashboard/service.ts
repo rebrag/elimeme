@@ -7,7 +7,7 @@ import { activePool, type BuilderFees, type LongAsset } from "../long/assets.js"
 import { longTokenImageUrl, longTokenUrl, ROBINHOOD_EXPLORER_URL } from "../long/constants.js";
 import { ERC20_ABI } from "../long/fees.js";
 import { readState, stateFile, type LaunchRecord, type RefusalRecord } from "../store/state.js";
-import { tokenImagePath } from "./images.js";
+import { refusedImagePath, tokenImagePath } from "./images.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
 import type { DashboardStore } from "./store.js";
@@ -48,22 +48,60 @@ interface Cached<T> {
   value: T;
 }
 
-type Settled<T> = { ok: true; value: T } | { ok: false; error: string };
+/**
+ * One long.xyz figure for one token: the last value fetched, when, the last refresh failure, and the refresh in
+ * flight. A figure once fetched is always served; a stale one is refreshed in the background.
+ */
+interface Figure<T> {
+  value: T | undefined;
+  at: number;
+  /** Set when something (a claim, a swap) made the value out of date before its interval ran out. */
+  stale: boolean;
+  error: string | null;
+  errorAt: number;
+  refreshing: Promise<void> | undefined;
+}
+
+/** A figure as a build sees it: a value (maybe with a warning), a failure, or nothing yet while its first fetch runs. */
+type Settled<T> =
+  | { ok: true; value: T; warning: string | null }
+  | { ok: false; error: string; pending: false }
+  | { ok: false; error: string; pending: true };
 
 const PORTFOLIO_TTL_MS = 10_000;
-const ASSET_TTL_MS = 30_000;
-const FEES_TTL_MS = 15_000;
+/** A figure whose refresh failed is not asked for again this soon, unless a caller insists. */
+const FIGURE_ERROR_HOLD_MS = 30_000;
+
+/**
+ * How often a token's long.xyz figures (market data, fee balances) are refreshed, by how long ago it launched.
+ * A pool trades in its first hours and rarely after, and long.xyz rate-limits the IP, so the tail is polled
+ * slowly; the Refresh button is what forces everything at once.
+ */
+export function refreshIntervalMs(launchedAt: string, now: number): number {
+  const age = now - Date.parse(launchedAt);
+  if (!(age >= 0)) return 30_000;
+  if (age < 6 * 60 * 60_000) return 30_000;
+  if (age < 3 * 24 * 60 * 60_000) return 5 * 60_000;
+  return 30 * 60_000;
+}
 /** A tweet X would not serve (deleted, protected, outage) is retried this often. */
 const TWEET_RETRY_MS = 10 * 60_000;
 const CONCURRENCY = 4;
 
-async function settle<T>(p: Promise<T>): Promise<Settled<T>> {
-  try {
-    return { ok: true, value: await p };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
+
+/**
+ * How a build treats each token's long.xyz figures:
+ *   serve       what is cached, refreshed in the background once past its interval (the page's polling)
+ *   revalidate  what is cached, with a refresh started now whatever its age (the Refresh button)
+ *   await       refreshed before answering (one token after a claim)
+ */
+type Mode = "serve" | "revalidate" | "await";
+type Modes = (address: string) => Mode;
+const SERVE: Modes = () => "serve";
+const REVALIDATE: Modes = () => "revalidate";
 
 /** `Promise.all` with at most `limit` tasks in flight, preserving order. */
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -77,6 +115,11 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
   });
   await Promise.all(workers);
   return results;
+}
+
+/** A refusal's id in the dashboard: tweet id plus rule id, since a tweet is judged at most once per rule. */
+export function refusalId(r: Pick<RefusalRecord, "tweetId" | "ruleId">): string {
+  return `${r.tweetId}:${r.ruleId}`;
 }
 
 /** The launches that produced a real token on chain, one per token address (latest record wins). */
@@ -112,8 +155,8 @@ interface TokenSources {
  * upstream degrades a field instead of the page.
  */
 export class PortfolioService {
-  private readonly assetCache = new Map<string, Cached<LongAsset | null>>();
-  private readonly feesCache = new Map<string, Cached<BuilderFees>>();
+  private readonly assetCache = new Map<string, Figure<LongAsset | null>>();
+  private readonly feesCache = new Map<string, Figure<BuilderFees>>();
   private portfolio: Cached<Portfolio> | undefined;
   private inflight: Promise<Portfolio> | undefined;
   private stateCache: { mtimeMs: number; launches: LaunchRecord[]; refusals: RefusalRecord[] } | undefined;
@@ -149,6 +192,11 @@ export class PortfolioService {
     return [...(await this.state()).refusals].reverse();
   }
 
+  /** Where gmgn hosts the logo a refused idea would have copied; undefined for unknown ids and ideas without one. */
+  async refusedImageSource(id: string): Promise<string | undefined> {
+    return (await this.refusals()).find((r) => refusalId(r) === id)?.reuse?.logoUrl;
+  }
+
   async liveLaunches(): Promise<LaunchRecord[]> {
     return liveLaunches(await this.launches());
   }
@@ -168,12 +216,11 @@ export class PortfolioService {
     const launch = await this.findLaunch(token);
     if (!launch) return undefined;
     const address = getAddress(token);
-    let asset: LongAsset | null = null;
-    try {
-      asset = await this.asset(address);
-    } catch (err) {
-      this.d.log.debug({ token: address, err: (err as Error).message }, "asset lookup for image source failed");
+    const looked = await this.asset(launch, address, "serve");
+    if (!looked.ok) {
+      this.d.log.debug({ token: address, err: looked.error }, "asset lookup for image source failed");
     }
+    const asset = looked.ok ? looked.value : null;
     const base = asset ? activePool(asset)?.base_token : null;
     return base?.token_image_public_url ?? longTokenImageUrl(address);
   }
@@ -203,39 +250,56 @@ export class PortfolioService {
   }
 
   /** Drops cached long.xyz data for one token (or all) so the next request hits upstream. */
+  /**
+   * Something changed: the next read rebuilds the portfolio (balances are re-read every build). With a token,
+   * its long.xyz figures are due for a refresh too; without one they stay on their schedule, since a swap or a
+   * claim moves balances, not what long.xyz reports for every pool.
+   */
   invalidate(token?: string): void {
     this.portfolio = undefined;
-    if (token) {
-      this.assetCache.delete(token.toLowerCase());
-      this.feesCache.delete(token.toLowerCase());
-    } else {
-      this.assetCache.clear();
-      this.feesCache.clear();
+    if (!token) return;
+    for (const cache of [this.assetCache, this.feesCache]) {
+      const figure = cache.get(token.toLowerCase());
+      if (figure) {
+        figure.stale = true;
+        figure.errorAt = 0;
+      }
     }
   }
 
+  /**
+   * The portfolio, answered from the figures on hand: long.xyz is asked in the background, at the pacer's rate,
+   * for figures that are missing or past their interval, and the answer says how many are still on their way.
+   * `fresh` starts a refresh of every figure now; it does not wait for them.
+   */
   async getPortfolio(fresh = false): Promise<Portfolio> {
     if (!fresh && this.portfolio && Date.now() - this.portfolio.at < PORTFOLIO_TTL_MS) return this.portfolio.value;
-    if (!this.inflight) {
-      if (fresh) this.invalidate();
-      this.inflight = this.build()
-        .then((value) => {
-          this.portfolio = { at: Date.now(), value };
-          return value;
-        })
-        .finally(() => {
-          this.inflight = undefined;
-        });
-    }
-    return this.inflight;
+    return this.rebuild(fresh ? REVALIDATE : SERVE);
   }
 
+  /** One token with its long.xyz figures refreshed first; everything else comes from cache. */
   async getToken(token: string): Promise<TokenView | undefined> {
     const launch = await this.findLaunch(token);
     if (!launch) return undefined;
-    this.invalidate(token);
-    const portfolio = await this.getPortfolio(true);
-    return portfolio.tokens.find((t) => t.address.toLowerCase() === token.toLowerCase());
+    const key = token.toLowerCase();
+    const portfolio = await this.rebuild((address) => (address.toLowerCase() === key ? "await" : "serve"));
+    return portfolio.tokens.find((t) => t.address.toLowerCase() === key);
+  }
+
+  /** Builds are not run concurrently: a build already in flight answers a plain read. */
+  private rebuild(modes: Modes): Promise<Portfolio> {
+    if (this.inflight && modes === SERVE) return this.inflight;
+    const run = (this.inflight ?? Promise.resolve()).then(() => this.build(modes));
+    this.inflight = run
+      .then((value) => {
+        this.portfolio = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        if (this.inflight === tracked) this.inflight = undefined;
+      });
+    const tracked = this.inflight;
+    return tracked;
   }
 
   private pairFor(launch: LaunchRecord, asset: LongAsset | null): TokenView["pair"] {
@@ -251,22 +315,86 @@ export class PortfolioService {
     };
   }
 
-  private async asset(address: Address): Promise<LongAsset | null> {
-    const key = address.toLowerCase();
-    const hit = this.assetCache.get(key);
-    if (hit && Date.now() - hit.at < ASSET_TTL_MS) return hit.value;
-    const value = await this.d.api.getAssetDetails(address);
-    this.assetCache.set(key, { at: Date.now(), value });
-    return value;
+  /**
+   * One long.xyz figure, stale-while-revalidate: a value already fetched is answered at once and refreshed in the
+   * background when it is older than `ttlMs` (or at once under `revalidate`); a value never fetched is reported
+   * as pending while its fetch runs, unless the mode is `await`. A refresh that failed leaves the old value in
+   * place with a warning, and is not retried for a while.
+   */
+  private async figure<T>(
+    cache: Map<string, Figure<T>>,
+    key: string,
+    ttlMs: number,
+    fetcher: () => Promise<T>,
+    mode: Mode,
+  ): Promise<Settled<T>> {
+    let figure = cache.get(key);
+    if (!figure) {
+      figure = { value: undefined, at: 0, stale: false, error: null, errorAt: 0, refreshing: undefined };
+      cache.set(key, figure);
+    }
+    const f = figure;
+    const now = Date.now();
+    const refresh = (): Promise<void> => {
+      f.refreshing ??= fetcher()
+        .then(
+          (value) => {
+            f.value = value;
+            f.at = Date.now();
+            f.stale = false;
+            f.error = null;
+          },
+          (err: unknown) => {
+            f.error = message(err);
+            f.errorAt = Date.now();
+          },
+        )
+        .finally(() => {
+          f.refreshing = undefined;
+        });
+      return f.refreshing;
+    };
+    const failedRecently = f.error !== null && now - f.errorAt < FIGURE_ERROR_HOLD_MS;
+    if (mode === "await") {
+      await refresh();
+    } else if (mode === "revalidate" || f.value === undefined || f.stale || now - f.at >= ttlMs) {
+      if (!failedRecently || mode === "revalidate") void refresh();
+    }
+    if (f.value === undefined) {
+      if (f.refreshing) return { ok: false, error: "loading", pending: true };
+      return { ok: false, error: f.error ?? "unavailable", pending: false };
+    }
+    const warning =
+      f.error !== null && f.errorAt > f.at
+        ? `showing figures from ${Math.round((now - f.at) / 60_000)} min ago; the last refresh failed: ${f.error}`
+        : null;
+    return { ok: true, value: f.value, warning };
   }
 
-  private async fees(address: Address): Promise<BuilderFees> {
-    const key = address.toLowerCase();
-    const hit = this.feesCache.get(key);
-    if (hit && Date.now() - hit.at < FEES_TTL_MS) return hit.value;
-    const value = await this.d.api.getBuilderFees(address, this.d.wallet);
-    this.feesCache.set(key, { at: Date.now(), value });
-    return value;
+  private asset(launch: LaunchRecord, address: Address, mode: Mode): Promise<Settled<LongAsset | null>> {
+    const ttl = refreshIntervalMs(launch.finishedAt, Date.now());
+    return this.figure(this.assetCache, address.toLowerCase(), ttl, () => this.d.api.getAssetDetails(address), mode);
+  }
+
+  private fees(launch: LaunchRecord, address: Address, mode: Mode): Promise<Settled<BuilderFees>> {
+    const ttl = refreshIntervalMs(launch.finishedAt, Date.now());
+    return this.figure(
+      this.feesCache,
+      address.toLowerCase(),
+      ttl,
+      () => this.d.api.getBuilderFees(address, this.d.wallet),
+      mode,
+    );
+  }
+
+  /** How many tokens have a long.xyz figure on its way right now. */
+  private refreshingCount(addresses: string[]): number {
+    let n = 0;
+    for (const address of addresses) {
+      const key = address.toLowerCase();
+      if (this.assetCache.get(key)?.refreshing || this.feesCache.get(key)?.refreshing) n += 1;
+    }
+    return n;
   }
 
   /** The trigger tweet, from the store or X (then stored for good); null when X will not serve it. */
@@ -354,8 +482,9 @@ export class PortfolioService {
       createdAt: r.startedAt,
       fetchedAt: r.finishedAt,
     };
+    const id = refusalId(r);
     return {
-      id: `${r.tweetId}:${r.ruleId}`,
+      id,
       ticker: r.ticker,
       name: r.name,
       alternates: r.alternates,
@@ -367,10 +496,23 @@ export class PortfolioService {
       model: r.model,
       links: { tweet: r.tweetUrl },
       tweet,
+      ...(r.reuse === undefined
+        ? {}
+        : {
+            reuse: r.reuse && {
+              imageUrl: refusedImagePath(id),
+              chain: r.reuse.chain,
+              name: r.reuse.name,
+              symbol: r.reuse.symbol,
+              tier: r.reuse.tier,
+              athMarketCap: r.reuse.athMarketCap,
+              holders: r.reuse.holders,
+            },
+          }),
     };
   }
 
-  private async build(): Promise<Portfolio> {
+  private async build(modes: Modes): Promise<Portfolio> {
     const launches = await this.launches();
     const live = liveLaunches(launches);
     const withTx = launches.filter((l) => !l.dryRun && l.txHash);
@@ -382,9 +524,10 @@ export class PortfolioService {
       mapLimit(await this.refusals(), CONCURRENCY, (r) => this.refusedView(r)),
       mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
         const address = getAddress(launch.tokenAddress as string);
+        const mode = modes(address);
         const [asset, fees, tweet] = await Promise.all([
-          settle(this.asset(address)),
-          settle(this.fees(address)),
+          this.asset(launch, address, mode),
+          this.fees(launch, address, mode),
           this.tweet(launch),
         ]);
         return { launch, address, pair: this.pairFor(launch, asset.ok ? asset.value : null), asset, fees, tweet };
@@ -478,6 +621,11 @@ export class PortfolioService {
         tokenCount: tokens.length,
         failedLaunches: launches.filter((l) => !l.dryRun && l.error).length,
         generatedAt: new Date().toISOString(),
+        refreshing: this.refreshingCount(sources.map((s) => s.address)),
+        pacing: {
+          challenges: this.d.api.pacing.challenges,
+          holdUntil: this.d.api.pacing.holdUntil === null ? null : new Date(this.d.api.pacing.holdUntil).toISOString(),
+        },
       },
       tokens,
       refused,
@@ -494,8 +642,11 @@ export class PortfolioService {
     const errors: string[] = [];
     if (balanceError) errors.push(balanceError);
     const asset = s.asset.ok ? s.asset.value : null;
-    if (!s.asset.ok) errors.push(`long.xyz asset: ${s.asset.error}`);
-    if (!s.fees.ok) errors.push(`long.xyz fees: ${s.fees.error}`);
+    // A figure still on its first fetch is not an error: the card shows "-" until the next poll fills it in.
+    if (!s.asset.ok && !s.asset.pending) errors.push(`long.xyz asset: ${s.asset.error}`);
+    else if (s.asset.ok && s.asset.warning) errors.push(`long.xyz asset stale: ${s.asset.warning}`);
+    if (!s.fees.ok && !s.fees.pending) errors.push(`long.xyz fees: ${s.fees.error}`);
+    else if (s.fees.ok && s.fees.warning) errors.push(`long.xyz fees stale: ${s.fees.warning}`);
 
     const pool = asset ? activePool(asset) : null;
     const base = pool?.base_token ?? null;

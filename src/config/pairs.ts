@@ -19,6 +19,19 @@ export type Pair = z.infer<typeof PairSchema>;
 const here = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_PAIRS_FILE = join(here, "pairs.json");
 
+/** Whether the namer may pick this pair when a rule leaves the choice to it. */
+export function pairChoosable(pair: Pair): boolean {
+  return pair.available !== false && pair.kind !== "stable";
+}
+
+/**
+ * What a `pair: auto` rule lets the namer choose from: every pair long.xyz offers except stablecoins, which
+ * have no company or subject to joke about. Order is the file's, so the prompt is stable and cacheable.
+ */
+export function pairChoices(pairs: Pair[]): Pair[] {
+  return pairs.filter(pairChoosable);
+}
+
 export async function loadPairs(file: string = DEFAULT_PAIRS_FILE): Promise<Pair[]> {
   const raw = await readFile(file, "utf8");
   return z.array(PairSchema).parse(JSON.parse(raw));

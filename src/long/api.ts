@@ -2,6 +2,7 @@ import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { browserFetch, multipartForm } from "../http.js";
 import { BuilderFeesSchema, LongAssetSchema, type BuilderFees, type LongAsset } from "./assets.js";
 import { BestQuoteSchema, type BestQuote, type BestQuoteRequest } from "./swaps.js";
+import { longApiPacer, type Pacer } from "./pacer.js";
 import {
   BROWSER_USER_AGENT,
   fetchMetadata,
@@ -22,6 +23,23 @@ export class LongApiError extends Error {
     this.name = "LongApiError";
   }
 }
+
+/**
+ * Cloudflare in front of api.long.xyz rate-limits by IP and answers the requests over the line with a managed
+ * challenge: a 403 carrying `cf-mitigated: challenge` and an HTML page a script cannot answer. The `Pacer` keeps
+ * the process under the line; when a challenge comes anyway the whole process holds off and the request is sent
+ * once more after the hold.
+ */
+export function isChallenge(res: Response): boolean {
+  return res.status === 403 && res.headers.get("cf-mitigated") === "challenge";
+}
+
+const CHALLENGE_MESSAGE =
+  "long.xyz rate limit hit (Cloudflare challenge, 403); this process is holding off and will retry";
+
+/** Reads and uploads answer quickly; a launch preparation may take a while on long.xyz's side. */
+const READ_TIMEOUT_MS = 10_000;
+const WRITE_TIMEOUT_MS = 30_000;
 
 export interface MetadataInput {
   name: string;
@@ -63,7 +81,43 @@ export class LongApi {
     private readonly fetchImpl: typeof fetch = browserFetch,
     private readonly baseUrl: string = LONG_API_URL,
     private readonly apiKey: string = LONG_API_KEY,
+    /** The bucket this client's requests are paced by; the process-wide one unless a test says otherwise. */
+    private readonly pacer: Pacer = longApiPacer,
   ) {}
+
+  /** Where the pacer stands: challenges seen and any hold in force. */
+  get pacing(): Pacer["stats"] {
+    return this.pacer.stats;
+  }
+
+  /** One request with a deadline that starts when the pacer lets it go, not while it queues. */
+  private async timed(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await this.fetchImpl(url, { ...init, signal: ctrl.signal });
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  /**
+   * One paced request, sent once more after the process-wide hold when a Cloudflare challenge answers it. Every
+   * call here can be re-sent safely: lookups are reads, the IPFS uploads are content-addressed, and
+   * prepare-launch only computes calldata.
+   */
+  private async send(url: string, init: RequestInit, timeoutMs = READ_TIMEOUT_MS): Promise<Response> {
+    await this.pacer.acquire();
+    let res = await this.timed(url, init, timeoutMs);
+    if (!isChallenge(res)) return res;
+    await res.body?.cancel();
+    this.pacer.challenged();
+    await this.pacer.wait();
+    await this.pacer.acquire();
+    res = await this.timed(url, init, timeoutMs);
+    if (isChallenge(res)) this.pacer.challenged();
+    return res;
+  }
 
   /**
    * api.long.xyz sits behind Cloudflare bot protection that 403s anything not shaped like the web app's own calls:
@@ -90,7 +144,8 @@ export class LongApi {
       /* keep text */
     }
     if (!res.ok) {
-      throw new LongApiError(extractMessage(body) ?? `${what} failed (${res.status})`, res.status, body);
+      const message = isChallenge(res) ? CHALLENGE_MESSAGE : (extractMessage(body) ?? `${what} failed (${res.status})`);
+      throw new LongApiError(message, res.status, body);
     }
     return body as T;
   }
@@ -99,11 +154,11 @@ export class LongApi {
   async uploadImage(bytes: Uint8Array, filename: string, mime: string): Promise<string> {
     if (bytes.length === 0) throw new Error("image is empty");
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const res = await this.fetchImpl(`${this.baseUrl}/ipfs/upload-image`, {
-      method: "POST",
-      headers: this.headers(),
-      body: multipartForm("image", buffer, filename, mime),
-    });
+    const res = await this.send(
+      `${this.baseUrl}/ipfs/upload-image`,
+      { method: "POST", headers: this.headers(), body: multipartForm("image", buffer, filename, mime) },
+      WRITE_TIMEOUT_MS,
+    );
     const { result } = await this.json<{ result: string }>(res, "image upload");
     if (typeof result !== "string" || result.length === 0) {
       throw new LongApiError("image upload returned no hash", res.status, result);
@@ -122,11 +177,11 @@ export class LongApi {
       vesting_recipients: [{ address: "0x0000000000000000000000000000000000000000", amount: 0 }],
       categories: [] as string[],
     };
-    const res = await this.fetchImpl(`${this.baseUrl}/ipfs/upload-metadata`, {
-      method: "POST",
-      headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify(body),
-    });
+    const res = await this.send(
+      `${this.baseUrl}/ipfs/upload-metadata`,
+      { method: "POST", headers: this.headers({ "Content-Type": "application/json" }), body: JSON.stringify(body) },
+      WRITE_TIMEOUT_MS,
+    );
     const { result } = await this.json<{ result: string }>(res, "metadata upload");
     if (typeof result !== "string" || result.length === 0) {
       throw new LongApiError("metadata upload returned no hash", res.status, result);
@@ -135,30 +190,35 @@ export class LongApi {
   }
 
   async prepareLaunch(input: PrepareLaunchInput, privyAccessToken: string): Promise<PreparedLaunch> {
-    const res = await this.fetchImpl(`${this.baseUrl}/robinhood/prepare-launch`, {
-      method: "POST",
-      headers: this.headers({ Authorization: `Bearer ${privyAccessToken}`, "Content-Type": "application/json" }),
-      body: JSON.stringify(input),
-    });
+    const res = await this.send(
+      `${this.baseUrl}/robinhood/prepare-launch`,
+      {
+        method: "POST",
+        headers: this.headers({ Authorization: `Bearer ${privyAccessToken}`, "Content-Type": "application/json" }),
+        body: JSON.stringify(input),
+      },
+      WRITE_TIMEOUT_MS,
+    );
     const body = await this.json<unknown>(res, "launch preparation");
     return validatePreparedLaunch(body, LAUNCH_FACTORY_ADDRESS);
   }
 
-  /** Raw asset lookup; returns the HTTP status and whether `result` was present. */
-  async getAsset(token: Address, chainId: number = ROBINHOOD_CHAIN_ID): Promise<{ status: number; indexed: boolean }> {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 4000);
-    try {
-      const res = await this.fetchImpl(`${this.baseUrl}/assets/${token}?chainId=${chainId}`, {
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) return { status: res.status, indexed: false };
-      const body = (await res.json()) as { result?: unknown };
-      return { status: res.status, indexed: Boolean(body.result) };
-    } finally {
-      clearTimeout(t);
-    }
+  /**
+   * Raw asset lookup; returns the HTTP status, whether `result` was present, and whether a Cloudflare challenge
+   * was what answered (after the retry), so a startup check can say so.
+   */
+  async getAsset(
+    token: Address,
+    chainId: number = ROBINHOOD_CHAIN_ID,
+  ): Promise<{ status: number; indexed: boolean; challenged: boolean }> {
+    const res = await this.send(
+      `${this.baseUrl}/assets/${token}?chainId=${chainId}`,
+      { headers: this.headers() },
+      4000,
+    );
+    if (!res.ok) return { status: res.status, indexed: false, challenged: isChallenge(res) };
+    const body = (await res.json()) as { result?: unknown };
+    return { status: res.status, indexed: Boolean(body.result), challenged: false };
   }
 
   async isAssetIndexed(token: Address, chainId: number = ROBINHOOD_CHAIN_ID): Promise<boolean> {
@@ -169,14 +229,8 @@ export class LongApi {
     }
   }
 
-  private async get(path: string, timeoutMs = 10_000): Promise<Response> {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      return await this.fetchImpl(`${this.baseUrl}${path}`, { headers: this.headers(), signal: ctrl.signal });
-    } finally {
-      clearTimeout(t);
-    }
+  private get(path: string): Promise<Response> {
+    return this.send(`${this.baseUrl}${path}`, { headers: this.headers() });
   }
 
   /** Full asset record (market data, image, socials); null when long.xyz has not indexed the token. */
@@ -204,20 +258,16 @@ export class LongApi {
    * transactions `user` must send. Quotes are short-lived: fetch one right before sending it.
    */
   async bestSwapQuote(input: BestQuoteRequest): Promise<BestQuote> {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 15_000);
-    try {
-      const res = await this.fetchImpl(`${this.baseUrl}/swap-quote/best`, {
-        method: "POST",
-        headers: this.headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify(input),
-        signal: ctrl.signal,
-      });
-      const body = await this.json<unknown>(res, "swap quote");
-      return BestQuoteSchema.parse(body);
-    } finally {
-      clearTimeout(t);
-    }
+    // Quotes are short-lived, so a challenged one is reported rather than re-sent after the hold.
+    await this.pacer.acquire();
+    const res = await this.timed(
+      `${this.baseUrl}/swap-quote/best`,
+      { method: "POST", headers: this.headers({ "Content-Type": "application/json" }), body: JSON.stringify(input) },
+      15_000,
+    );
+    if (isChallenge(res)) this.pacer.challenged();
+    const body = await this.json<unknown>(res, "swap quote");
+    return BestQuoteSchema.parse(body);
   }
 
   /** Asks long.xyz to re-index the fee balances (the app does this a few seconds after a claim confirms). */
@@ -226,11 +276,15 @@ export class LongApi {
     beneficiary: Address,
     chainId: number = ROBINHOOD_CHAIN_ID,
   ): Promise<BuilderFees> {
-    const res = await this.fetchImpl(`${this.baseUrl}/assets/builder-fees/refresh`, {
-      method: "POST",
-      headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ chainId, assetAddress: token, beneficiary }),
-    });
+    const res = await this.send(
+      `${this.baseUrl}/assets/builder-fees/refresh`,
+      {
+        method: "POST",
+        headers: this.headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ chainId, assetAddress: token, beneficiary }),
+      },
+      WRITE_TIMEOUT_MS,
+    );
     const { result } = await this.json<{ result: unknown }>(res, "builder fees refresh");
     return BuilderFeesSchema.parse(result);
   }

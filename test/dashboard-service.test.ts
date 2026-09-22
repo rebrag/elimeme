@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Address, PublicClient } from "viem";
 import type { Pair } from "../src/config/pairs.js";
-import { PortfolioService, tweetIdFromLaunch } from "../src/dashboard/service.js";
+import { refreshIntervalMs, PortfolioService, tweetIdFromLaunch } from "../src/dashboard/service.js";
 import { DashboardStore } from "../src/dashboard/store.js";
 import type { EthUsdSource } from "../src/dashboard/prices.js";
 import type { ParentTweet } from "../src/feed/types.js";
@@ -102,6 +102,16 @@ describe("PortfolioService", () => {
       startedAt: "2026-09-13T03:00:00.000Z",
       finishedAt: "2026-09-13T03:00:03.000Z",
       elapsedMs: 3000,
+      reuse: {
+        chain: "sol",
+        address: "So1",
+        name: "Quarterly Update",
+        symbol: "UPDATE",
+        logoUrl: "https://gmgn.ai/external-res/update_v2.webp",
+        tier: "name",
+        athMarketCap: 250_000,
+        holders: 1200,
+      },
     });
     await state.flush();
 
@@ -150,7 +160,7 @@ describe("PortfolioService", () => {
     const service = new PortfolioService({
       publicClient: publicClient as unknown as PublicClient,
       wallet: WALLET,
-      api: api as unknown as LongApi,
+      api: Object.assign(api, { pacing: { challenges: 0, holdUntil: null } }) as unknown as LongApi,
       stateDir: dir,
       store,
       prices: { get: () => Promise.resolve(2000) } as unknown as EthUsdSource,
@@ -158,12 +168,31 @@ describe("PortfolioService", () => {
       tweets: tweets,
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
     });
-    return { service, api, publicClient, tweets, store };
+    /**
+     * A first read answers with the long.xyz figures pending and fetches them in the background; this lets those
+     * fetches land and reads again, the way the page's next poll would.
+     */
+    const settled = async () => {
+      const first = await service.getPortfolio();
+      await new Promise((r) => setTimeout(r, 0));
+      service.invalidate();
+      return { first, portfolio: await service.getPortfolio() };
+    };
+    return { service, api, publicClient, tweets, store, settled };
   }
 
   it("joins the launch log with long.xyz, the chain and the trigger tweet", async () => {
     const h = await harness();
-    const portfolio = await h.service.getPortfolio();
+    // long.xyz takes a moment to answer, as it does for real; the first read must not wait for it.
+    const fees = h.api.getBuilderFees.getMockImplementation()!;
+    h.api.getBuilderFees.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(fees()), 0)) as ReturnType<typeof fees>,
+    );
+    const { first, portfolio } = await h.settled();
+    // The first read did not wait for long.xyz: the card was there with its figures on the way.
+    expect(first.tokens[0]).toMatchObject({ ticker: "RIA", fees: null, market: null, errors: [] });
+    expect(first.summary.refreshing).toBe(1);
+    expect(portfolio.summary.refreshing).toBe(0);
     expect(portfolio.tokens).toHaveLength(1);
     const token = portfolio.tokens[0]!;
     expect(token.ticker).toBe("RIA");
@@ -207,7 +236,20 @@ describe("PortfolioService", () => {
       model: "claude-sonnet-5",
       links: { tweet: "https://x.com/roblox/status/11" },
       tweet: { id: "11", text: "hello world" },
+      reuse: {
+        imageUrl: "/api/refused/11%3Aaccount%3Aroblox%3ARBLX/image",
+        chain: "sol",
+        name: "Quarterly Update",
+        symbol: "UPDATE",
+        tier: "name",
+        athMarketCap: 250_000,
+        holders: 1200,
+      },
     });
+    expect(await h.service.refusedImageSource("11:account:roblox:RBLX")).toBe(
+      "https://gmgn.ai/external-res/update_v2.webp",
+    );
+    expect(await h.service.refusedImageSource("12:account:roblox:RBLX")).toBeUndefined();
   });
 
   it("stands the judged text in for a refusal's tweet when X will not serve the post", async () => {
@@ -238,12 +280,68 @@ describe("PortfolioService", () => {
     const h = await harness();
     h.api.getBuilderFees.mockImplementation(() => Promise.reject(new Error("cloudflare 403")));
     h.tweets.fetch.mockImplementation(() => Promise.resolve(undefined));
-    const first = await h.service.getPortfolio(true);
+    const { portfolio: first } = await h.settled();
     expect(first.tokens[0]?.fees).toBeNull();
     expect(first.tokens[0]?.tweet).toBeNull();
-    expect(first.tokens[0]?.errors.join()).toMatch(/cloudflare 403/);
+    expect(first.tokens[0]?.errors.join()).toMatch(/long.xyz fees: cloudflare 403/);
     expect(first.summary.unclaimedUsd).toBe(0);
+    // A failed figure is not asked for again at once, so the page's polling cannot hammer a blocked endpoint.
+    expect(h.api.getBuilderFees).toHaveBeenCalledTimes(1);
+    h.service.invalidate();
+    await h.service.getPortfolio();
+    expect(h.api.getBuilderFees).toHaveBeenCalledTimes(1);
+    // The Refresh button insists.
     await h.service.getPortfolio(true);
+    expect(h.api.getBuilderFees).toHaveBeenCalledTimes(2);
+    // The launch's tweet and the refusal's were each asked for once; a miss waits before it is asked again.
     expect(h.tweets.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves stale figures while refreshing, keeps them through a failed refresh, and awaits one token on demand", async () => {
+    const h = await harness();
+    const { portfolio } = await h.settled();
+    expect(portfolio.tokens[0]?.fees?.unclaimedUsd).toBe(2.81);
+    expect(h.api.getBuilderFees).toHaveBeenCalledTimes(1);
+
+    // A cached figure is served as is on a plain read, however the fetch behind it goes.
+    h.api.getBuilderFees.mockImplementation(() => Promise.reject(new Error("cloudflare 403")));
+    h.service.invalidate(TOKEN);
+    const stale = await h.service.getPortfolio();
+    expect(stale.tokens[0]?.fees?.unclaimedUsd).toBe(2.81);
+    await new Promise((r) => setTimeout(r, 0));
+    h.service.invalidate();
+    const after = await h.service.getPortfolio();
+    expect(after.tokens[0]?.fees?.unclaimedUsd).toBe(2.81);
+    expect(after.tokens[0]?.errors.join()).toMatch(
+      /long.xyz fees stale: showing figures from 0 min ago; the last refresh failed: cloudflare 403/,
+    );
+
+    // After a claim the token's own figures are refreshed before the answer, and only that token's.
+    h.api.getBuilderFees.mockImplementation(() =>
+      Promise.resolve(
+        BuilderFeesSchema.parse({
+          available: true,
+          claimed_fees0: "6",
+          claimed_fees1: "8",
+          unclaimed_fees0: "0",
+          unclaimed_fees1: "0",
+          claimed_usd_scaled: "3310000000000000000",
+          unclaimed_usd_scaled: "0",
+        }),
+      ),
+    );
+    const calls = h.api.getBuilderFees.mock.calls.length;
+    const view = await h.service.getToken(TOKEN);
+    expect(view?.fees?.unclaimedUsd).toBe(0);
+    expect(view?.errors).toEqual([]);
+    expect(h.api.getBuilderFees).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("polls a token's figures on a schedule set by its age", () => {
+    const now = Date.parse("2026-09-20T12:00:00.000Z");
+    expect(refreshIntervalMs("2026-09-20T11:00:00.000Z", now)).toBe(30_000);
+    expect(refreshIntervalMs("2026-09-19T12:00:00.000Z", now)).toBe(5 * 60_000);
+    expect(refreshIntervalMs("2026-09-01T12:00:00.000Z", now)).toBe(30 * 60_000);
+    expect(refreshIntervalMs("garbage", now)).toBe(30_000);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { countWords, matchTweet } from "../src/rules/matcher.js";
 import { resolveRules } from "../src/config/rules.js";
-import type { Pair } from "../src/config/pairs.js";
+import { pairChoices, type Pair } from "../src/config/pairs.js";
 import type { TweetEvent } from "../src/feed/types.js";
 
 const pairs: Pair[] = [
@@ -20,6 +20,20 @@ const pairs: Pair[] = [
     address: "0xad25Ac6C84D497db898fa1E8387bf6Af3532a1c4",
     decimals: 18,
     available: false,
+  },
+  {
+    symbol: "AI",
+    name: "ArtificialINU",
+    kind: "token",
+    address: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
+    decimals: 18,
+  },
+  {
+    symbol: "USDG",
+    name: "Global Dollar",
+    kind: "stable",
+    address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+    decimals: 6,
   },
 ];
 
@@ -68,6 +82,10 @@ describe("resolveRules", () => {
     expect(cfg.rules[4]).toMatchObject({ image: "tweet", requireImage: true, requireMeme: false });
     expect(cfg.rules[0]?.minWords).toBe(0);
     expect(cfg.rules[5]?.minWords).toBe(2);
+    expect(cfg.rules[0]?.minScore).toBe(7);
+    expect(() =>
+      resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", minScore: 11 }] }, pairs),
+    ).toThrow();
     expect(() =>
       resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", image: "nope" }] }, pairs),
     ).toThrow();
@@ -79,6 +97,48 @@ describe("resolveRules", () => {
     expect(() => resolveRules({ rules: [{ type: "account", handle: "x", pair: "BABA" }] }, pairs)).toThrow(
       /unavailable/,
     );
+    expect(cfg.rules[0]).toMatchObject({ autoPair: false, pairChoices: [] });
+  });
+
+  it("lets a rule leave the pair to the namer, with a fallback from the rule or the defaults", () => {
+    const auto = resolveRules(
+      {
+        defaults: { fallbackPair: "ai" },
+        rules: [
+          { type: "account", handle: "vitalikbuterin", pair: "AUTO" },
+          { type: "account", handle: "toly", pair: "auto", fallbackPair: "TSLA", keyword: "solana" },
+          { type: "keyword", pattern: "gm", pair: "auto" },
+        ],
+      },
+      pairs,
+    ).rules;
+    // Every available pair but the stablecoin is on offer; the fallback is the record's pair until the namer picks.
+    const offered = [pairs[0], pairs[1], pairs[3]];
+    expect(auto[0]).toMatchObject({ id: "account:vitalikbuterin:auto", autoPair: true, pairChoices: offered });
+    expect(auto[0]?.pair.symbol).toBe("AI");
+    expect(auto[0]?.keyword).toBeUndefined();
+    expect(auto[1]).toMatchObject({ id: "account:toly:auto", keyword: "solana" });
+    expect(auto[1]?.pair.symbol).toBe("TSLA");
+    expect(auto[2]?.id).toBe("keyword:2:auto");
+    expect(pairChoices(pairs)).toEqual(offered);
+  });
+
+  it("refuses an auto rule without a fallback, a bad fallback, or a fallback on a fixed pair", () => {
+    expect(() => resolveRules({ rules: [{ type: "account", handle: "x", pair: "auto" }] }, pairs)).toThrow(
+      /needs a fallbackPair/,
+    );
+    expect(() =>
+      resolveRules({ rules: [{ type: "account", handle: "x", pair: "auto", fallbackPair: "BABA" }] }, pairs),
+    ).toThrow(/fallbackPair BABA is marked unavailable/);
+    expect(() =>
+      resolveRules(
+        { defaults: { fallbackPair: "NOPE" }, rules: [{ type: "account", handle: "x", pair: "auto" }] },
+        pairs,
+      ),
+    ).toThrow(/unknown fallbackPair "NOPE"/);
+    expect(() =>
+      resolveRules({ rules: [{ type: "account", handle: "x", pair: "TSLA", fallbackPair: "AI" }] }, pairs),
+    ).toThrow(/only applies with pair "auto"/);
   });
 });
 

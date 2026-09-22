@@ -178,6 +178,19 @@ export interface TokenView {
   errors: string[];
 }
 
+/** The existing gmgn.ai coin whose logo a refused idea on a `reuse` rule would have copied. */
+export interface ReusedLogoView {
+  /** The dashboard route that serves the logo. */
+  imageUrl: string;
+  chain: string;
+  name: string;
+  symbol: string;
+  /** Whether it was the same-named coin or only one sharing the ticker's word. */
+  tier: "name" | "ticker";
+  athMarketCap: number;
+  holders: number;
+}
+
 /**
  * A coin idea the judge scored below the bar. No token exists: nothing was drawn, uploaded or sent, so the only
  * credits spent were the naming call. Listed under "Not funny enough" so the scoring can be reviewed.
@@ -198,6 +211,11 @@ export interface RefusedIdeaView {
   links: { tweet: string };
   /** The trigger tweet: from X when it serves it, else rebuilt from the text the judge read. */
   tweet: TweetView | null;
+  /**
+   * On a `reuse` rule, the coin whose logo the launch would have copied, or null when gmgn had none. Absent when
+   * the rule draws its own picture (the `imagePrompt` is then all there is to show).
+   */
+  reuse?: ReusedLogoView | null;
 }
 
 export interface NumeraireHolding {
@@ -229,6 +247,10 @@ export interface Summary {
   tokenCount: number;
   failedLaunches: number;
   generatedAt: string;
+  /** Tokens whose long.xyz figures are being fetched right now; their cards fill in on a later poll. */
+  refreshing: number;
+  /** How the dashboard stands with long.xyz's rate limit: challenges seen since start, and any hold in force. */
+  pacing: { challenges: number; holdUntil: string | null };
 }
 
 export interface Portfolio {
@@ -448,7 +470,10 @@ export interface RawRule {
   pattern?: string;
   handles?: string[];
   id?: string;
+  /** A pair symbol or address, or "auto" for the namer to pick the pair the post is about. */
   pair: string;
+  /** With `pair: auto`, the pair used when the namer finds no company in the post; the defaults' when unset. */
+  fallbackPair?: string;
   keyword?: string;
   fallbackImage?: string;
   cooldownMinutes?: number;
@@ -460,6 +485,8 @@ export interface RawRule {
   requireImage?: boolean;
   minWords?: number;
   requireMeme?: boolean;
+  /** The funny score a launch needs under this rule (0 to 10); the judge's default when unset, 0 never refuses. */
+  minScore?: number;
   image?: "cached" | "generate" | "tweet" | "reuse";
 }
 
@@ -472,6 +499,8 @@ export interface RawRulesDefaults {
   description?: string;
   maxPerHour?: number;
   maxPerDay?: number;
+  /** The pair `pair: auto` rules fall back to. */
+  fallbackPair?: string;
 }
 
 export interface RulesView {

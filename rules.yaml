@@ -1,5 +1,8 @@
 # Watch rules. First match wins, so order = priority.
-# pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
+# pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address, or `auto`: the namer
+#       picks the pair the post is actually about (a ChatGPT post -> OPENAIx1L, a Cybertruck post -> TSLA, gold -> GLD)
+#       from every pair long.xyz offers except stablecoins. When the post has no company in it the coin pairs with
+#       `fallbackPair` (the rule's, else `defaults.fallbackPair`), and the joke comes from the post itself.
 # keyword: theme for the pre-generated image and a hint for naming (reuse keywords to reuse images).
 #
 # Two kinds of rule:
@@ -12,6 +15,9 @@
 #   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
 #   minWords: N          only fire when the tweet text has at least N words (links and @mentions do not count, a lone
 #                        emoji counts as one word). minWords: 2 drops one-word and single-emoji posts.
+#   minScore: N          the funny score (1-10, judged by Claude with zero context) an idea needs before this rule
+#                        launches it; 7 when unset. 0 switches the judge off for the rule: every match launches and
+#                        the score is only recorded. Use it for an author whose audience buys on the name.
 #   image: cached | generate | tweet | reuse
 #     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
 #     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
@@ -30,25 +36,14 @@ defaults:
   description: "Launched the moment @{handle} tweeted. {tweetUrl}"
   maxPerHour: 60
   maxPerDay: 200
+  # What `pair: auto` rules pair with when the post is about no listed company: ArtificialINU, not ETH.
+  fallbackPair: AI
 
 rules:
-  # Elon: every post, reply, and quote with at least two words (one-word and single-emoji posts are skipped).
-  # Replies are named together with the post they answer, and each coin gets a fresh picture made from the post's
-  # own image or the coin idea.
-  - type: account
-    handle: elonmusk
-    pair: SPCX
-    keyword: Tesla Cybertruck
-    includeReplies: true
-    includeQuotes: true
-    minWords: 2
-    image: reuse
-    cooldownMinutes: 1
-    ruleCooldownMinutes: 1
-    includeRetweets: true
-
-  # Nate (LONG): posts, replies, and quotes, paired with pre-IPO Anthropic, which is what he pitches. The ticker is the
-  # tweet's key word and the picture is drawn fresh to match it.
+  # Nate (LONG): posts, replies, and quotes. His audience buys on his name: two-word replies ("Board sit.") took
+  # thousands in volume while every Elon and SpaceX coin sat untouched (2026-09-20 analysis: 4 of the 8 coins that
+  # ever earned fees were his). The judge would refuse them all, so it is switched off for this rule.
+  # Elon and SpaceX were dropped the same day: 30 coins, one dollar of fees between them.
   - type: account
     handle: natan_benish
     pair: AI
@@ -56,6 +51,7 @@ rules:
     includeReplies: true
     includeQuotes: true
     image: generate
+    minScore: 0
     cooldownMinutes: 1
     ruleCooldownMinutes: 1
 
@@ -69,7 +65,6 @@ rules:
 
   # ---- Other direct accounts ----
   - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, image: generate, requireImage: true }
-  - { type: account, handle: spacex, pair: SPCX, keyword: SpaceX Starship rocket, requireImage: true }
   - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
   - { type: account, handle: jensenhuang, pair: NVDA, keyword: Nvidia GPU, image: reuse }
   - { type: account, handle: sama, pair: OPENAIx1L, keyword: friendly AI robot }
@@ -96,3 +91,85 @@ rules:
   - { type: account, handle: strategy, pair: MSTR, keyword: laser eyes bitcoin }
   - { type: account, handle: gamestop, pair: GME, keyword: retro game controller }
   - { type: account, handle: ryancohen, pair: GME, keyword: retro game controller }
+
+  # ---- Crypto project people (judge on) ----
+  # Individuals who run or built a crypto project, plus the traders the feed carries, so the judge has a steady
+  # stream of ideas to score. Replies and quotes are on because that is where founders actually talk; minWords: 2
+  # keeps "gm" and single-emoji replies from spending a naming call. The bar stays at the default (7).
+  #
+  # These people post about everything, so `pair: auto` lets the namer pair each coin with whatever company the
+  # post is about, and `defaults.fallbackPair` (AI) takes the posts about nothing in particular. The Bitcoin, Base
+  # and AI-agent people below keep a fixed pair: their posts are about that one thing.
+  #
+  # The feed is j7tracker's, not X's: a rule only fires for a handle on j7tracker's shared main list or in its free
+  # "available" pool (the bot adds those itself). Anything else needs a private slot, which takes 15 j7tracker
+  # deploys, and this login has none, so an arbitrary handle cannot simply be added here. Every handle below was
+  # checked against those two lists on 2026-09-20; the dashboard's "not on j7tracker" chip shows one that has since
+  # dropped off.
+  #
+  # Founders and execs
+  - { type: account, handle: vitalikbuterin, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: cz_binance, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: heyibinance, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: _richardteng, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: justinsuntron, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: toly, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: rajgokal, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: haydenzadams, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: stanikulechov, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: armaniferrante, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: mert, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: a1lon9, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: shayne_coplan, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: iohk_charles, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: paoloardoino, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: jerallaire, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: erikvoorhees, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: benbybit, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: zooko, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: shytoshikusama, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: kain, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: owocki, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: cryptohayes, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: kylesamani, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: zachxbt, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: sbf_ftx, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: chameleon_jeff, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: zachwitkoff, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: billym2k, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: austin_federa, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: lucanetz, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  # Base is Coinbase's chain
+  - { type: account, handle: jessepollak, pair: COIN, keyword: blue crypto coin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  # Bitcoin people (MSTR)
+  - { type: account, handle: apompliano, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: maxkeiser, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: adam3us, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: jgarzik, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: pete_rizzo_, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: nayibbukele, pair: MSTR, keyword: laser eyes bitcoin, includeReplies: true, includeQuotes: true, minWords: 2 }
+  # AI-agent crypto founders (AI)
+  - { type: account, handle: shawmakesmagic, pair: AI, keyword: wise AI assistant orb, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: andyayrey, pair: AI, keyword: wise AI assistant orb, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: yoheinakajima, pair: AI, keyword: wise AI assistant orb, includeReplies: true, includeQuotes: true, minWords: 2 }
+  # Traders and KOLs on the main feed
+  - { type: account, handle: ansem, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: cobie, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: blknoiz06, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: hsakatrades, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: frankdegods, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: muststopmurad, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: cl207, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: notthreadguy, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: dingalingts, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: rewkang, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: hosseeb, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: scottmelker, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  # Free pool: not on the main list, the bot adds them to this login's feed itself
+  - { type: account, handle: ryansadams, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: gainzy222, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: pentosh1, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: gcrclassic, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: inversebrah, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: thecryptodog, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
+  - { type: account, handle: cryptokaleo, pair: auto, includeReplies: true, includeQuotes: true, minWords: 2 }
