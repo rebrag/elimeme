@@ -1,0 +1,51 @@
+# Watch rules. First match wins, so order = priority.
+# This is the starter set. On first run it is copied to ~/.elimeme/accounts/<hot wallet address>/rules.yaml, which
+# is the file the bot and the dashboard use from then on (edit it in the dashboard's Rules view; the bot applies a
+# change within a second). Editing this template changes nothing for a wallet that already has its rules.
+#
+# pair: a symbol from src/config/pairs.json (NVDA, TSLA, AAPL, SPCX, ...) or a 0x address.
+# keyword: theme for the pre-generated image and a hint for naming (reuse keywords to reuse images).
+#
+# Two kinds of rule:
+#   account: fires on posts from that exact handle.
+#   keyword: fires when the tweet text matches `pattern` (case-insensitive regex). Always pair it with `handles:`;
+#            without them it applies to EVERY tracked account, and the feed is mostly news outlets, which
+#            produces a stream of dull "mention" coins.
+# Per-rule gates:
+#   requireImage: true   only fire when the tweet carries an image.
+#   requireMeme: true    only fire when the tweet's image is judged to be a meme (one Claude vision call).
+#   minWords: N          only fire when the tweet text has at least N words (links and @mentions do not count, a lone
+#                        emoji counts as one word). minWords: 2 drops one-word and single-emoji posts.
+#   image: cached | generate | tweet | reuse
+#     cached   (default) the pre-generated picture for `keyword`; a tweet photo of an animal wins if present.
+#     generate a fresh gpt-image picture for this tweet: the tweet's (or parent post's) own picture redrawn as a
+#              logo when there is one, else drawn from the coin idea. Never reuses cache/images.
+#     tweet    the tweet's own image, as posted.
+#     reuse    the logo of an existing gmgn.ai coin with the same name, the one with the highest all-time-high market
+#              cap (at least REUSE_MIN_ATH_MCAP); then the same fallbacks as cached. No generation on the launch path.
+# Cooldowns: `cooldownMinutes` is per author handle, `ruleCooldownMinutes` is per rule (one coin per topic per window).
+# Caps: `maxPerHour` / `maxPerDay` are hard ceilings across everything.
+defaults:
+  cooldownMinutes: 10
+  ruleCooldownMinutes: 30
+  includeReplies: false
+  includeRetweets: false
+  includeQuotes: false
+  description: "Launched the moment @{handle} tweeted. {tweetUrl}"
+  maxPerHour: 10
+  maxPerDay: 40
+
+rules:
+  # Trump: only posts that carry a meme image, and the meme itself becomes the coin image.
+  - type: account
+    handle: realdonaldtrump
+    pair: DJT
+    keyword: patriotic bald eagle
+    requireMeme: true
+    image: tweet
+
+  # ---- Company accounts ----
+  - { type: account, handle: tesla, pair: TSLA, keyword: Tesla Cybertruck, requireImage: true }
+  - { type: account, handle: nvidia, pair: NVDA, keyword: Nvidia GPU }
+  - { type: account, handle: openai, pair: OPENAIx1L, keyword: friendly AI robot, requireImage: true }
+  - { type: account, handle: apple, pair: AAPL, keyword: shiny apple }

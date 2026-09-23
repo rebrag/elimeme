@@ -31,7 +31,6 @@ function token(ticker: string, unclaimedUsd: number | null, raw: string, claim: 
     holdings: { tokenBalance: "0", tokenUsd: 0, numeraireBalance: "0", numeraireUsd: 0 },
     tweet: null,
     claim,
-    verdict: null,
     errors: [],
   };
 }

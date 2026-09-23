@@ -14,6 +14,7 @@ import { seedsFromEnv } from "../config/settings.js";
 import { formatVersion, resolveVersion } from "../config/version.js";
 import { loopbackOrigins } from "../config/ports.js";
 import { loadPairs } from "../config/pairs.js";
+import { ensureRulesFile, resolveRulesFile } from "../config/rules-file.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
@@ -39,6 +40,10 @@ async function main(): Promise<void> {
   const store = new DashboardStore(env.STATE_DIR);
   await store.load();
   const pairs = await loadPairs();
+  // The rules belong to the wallet, so the dashboard edits the same file as every bot using this key.
+  const rulesFile = resolveRulesFile(env);
+  const seeded = await ensureRulesFile(rulesFile);
+  if (seeded !== "existing") log.info({ file: rulesFile, from: seeded }, "rules file created for this wallet");
   const prices = new EthUsdSource(store, log);
   const wallet = clients.account.address;
   const chainLaunches = new ChainLaunchScanner({
@@ -87,7 +92,7 @@ async function main(): Promise<void> {
     home: env.ELIMEME_HOME,
     cwd: process.cwd(),
     stateDir: resolve(env.STATE_DIR),
-    rulesFile: resolve(env.RULES_FILE),
+    rulesFile,
     cacheDir: resolve(env.CACHE_DIR),
     version,
     envLive: env.LIVE,
@@ -106,7 +111,7 @@ async function main(): Promise<void> {
       envLive: env.LIVE,
       canGenerate: env.OPENAI_API_KEY !== undefined,
     },
-    rules: { file: resolve(env.RULES_FILE), pairs },
+    rules: { file: rulesFile, pairs },
     refreshFees: (token) => api.refreshBuilderFees(token, wallet),
     wallet,
     staticDir: env.DASHBOARD_STATIC_DIR,

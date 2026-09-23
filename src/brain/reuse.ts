@@ -18,7 +18,7 @@ import { extensionFor, saveImage, slug, type ImageBytes } from "./images.js";
  * the official replacement.
  */
 export const GMGN_SEARCH_URL = "https://gmgn.ai/vas/api/v1/search_v3";
-export const GMGN_REFERER = "https://gmgn.ai/";
+const GMGN_REFERER = "https://gmgn.ai/";
 
 /** gmgn sends money amounts as decimal strings and counts as numbers; accept both, unparseable becomes 0. */
 const numeric = z
@@ -195,40 +195,9 @@ function better(a: Ranked & { index: number }, b: Ranked & { index: number }): n
 
 // ---- the service ----
 
-/** The existing coin whose logo a reuse launch copies: enough to show it and to say why it was the pick. */
-export interface ReuseMatch {
-  chain: string;
-  address: string;
-  name: string;
-  symbol: string;
-  /** gmgn's copy of the coin's logo. */
-  logoUrl: string;
-  tier: MatchTier;
-  athMarketCap: number;
-  holders: number;
-}
-
-export function toMatch({ coin, tier, ath }: Ranked): ReuseMatch {
-  return {
-    chain: coin.chain,
-    address: coin.address,
-    name: coin.name,
-    symbol: coin.symbol,
-    logoUrl: coin.logo!.trim(),
-    tier,
-    athMarketCap: ath,
-    holders: coin.holder_count ?? 0,
-  };
-}
-
 export interface LogoFinder {
   /** The best-selling existing coin's logo for this idea, or undefined when nothing qualifies. Never throws. */
   findLogo(idea: CoinIdea, tweetId: string): Promise<ImageBytes | undefined>;
-  /**
-   * The coin `findLogo` would copy from, without downloading its logo; undefined when nothing qualifies or the
-   * search failed. For the record of a launch that stopped before the picture. Never throws.
-   */
-  findMatch(idea: CoinIdea, tweetId: string): Promise<ReuseMatch | undefined>;
 }
 
 export class GmgnLogoFinder implements LogoFinder {
@@ -295,51 +264,20 @@ export class GmgnLogoFinder implements LogoFinder {
     return { queries, coins: [...byKey.values()] };
   }
 
-  /** Searches and ranks under `deadline`; the log line says what was searched even when it fails. */
-  private async pick(
-    idea: CoinIdea,
-    tweetId: string,
-    remaining: () => number,
-    started: number,
-  ): Promise<{ pick: Ranked | undefined; query: string[]; candidates: number; eligible: number }> {
-    const { queries, coins } = await this.searchAll(idea, AbortSignal.timeout(remaining()));
-    const ranked = rankCandidates(idea, coins, live(this.minAthMcap));
-    const pick = ranked[0];
-    if (!pick) {
-      this.log.info(
-        { tweetId, query: queries, candidates: coins.length, ms: Date.now() - started },
-        "no reusable logo",
-      );
-    }
-    return { pick, query: queries, candidates: coins.length, eligible: ranked.length };
-  }
-
-  async findMatch(idea: CoinIdea, tweetId: string): Promise<ReuseMatch | undefined> {
-    const started = Date.now();
-    const deadline = started + live(this.timeoutMs);
-    const remaining = () => Math.max(1, deadline - Date.now());
-    try {
-      const { pick, query, candidates, eligible } = await this.pick(idea, tweetId, remaining, started);
-      if (!pick) return undefined;
-      const match = toMatch(pick);
-      this.log.info({ tweetId, query, candidates, eligible, pick: match, ms: Date.now() - started }, "logo match");
-      return match;
-    } catch (err) {
-      this.log.warn({ tweetId, err: (err as Error).message, ms: Date.now() - started }, "logo match failed");
-      return undefined;
-    }
-  }
-
   async findLogo(idea: CoinIdea, tweetId: string): Promise<ImageBytes | undefined> {
     const started = Date.now();
     const deadline = started + live(this.timeoutMs);
     const remaining = () => Math.max(1, deadline - Date.now());
     let query: string[] = [idea.name];
     try {
-      const found = await this.pick(idea, tweetId, remaining, started);
-      query = found.query;
-      const { pick } = found;
-      if (!pick) return undefined;
+      const { queries, coins } = await this.searchAll(idea, AbortSignal.timeout(remaining()));
+      query = queries;
+      const ranked = rankCandidates(idea, coins, live(this.minAthMcap));
+      const pick = ranked[0];
+      if (!pick) {
+        this.log.info({ tweetId, query, candidates: coins.length, ms: Date.now() - started }, "no reusable logo");
+        return undefined;
+      }
       const logo = pick.coin.logo!.trim();
       const { bytes, mime } = await this.download(logo, AbortSignal.timeout(remaining()));
       const ext = extensionFor(mime);
@@ -352,8 +290,8 @@ export class GmgnLogoFinder implements LogoFinder {
         {
           tweetId,
           query,
-          candidates: found.candidates,
-          eligible: found.eligible,
+          candidates: coins.length,
+          eligible: ranked.length,
           pick: {
             chain: pick.coin.chain,
             name: pick.coin.name,

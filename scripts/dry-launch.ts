@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
 import { matchTweet } from "../src/rules/matcher.js";
-import { LaunchRefused, LaunchSkipped, refusalRecord } from "../src/long/launch.js";
+import { LaunchSkipped } from "../src/long/launch.js";
 import type { TweetEvent, TweetKind } from "../src/feed/types.js";
 
 function arg(name: string): string | undefined {
@@ -80,7 +80,6 @@ async function main(): Promise<void> {
     txHash: string | null;
     tokenAddress: string | null;
     error: string | null;
-    verdict?: { score: number; joke: string; threshold: number; hook: string };
   }) => {
     const finishedAt = new Date();
     app.store.recordLaunch({
@@ -100,23 +99,6 @@ async function main(): Promise<void> {
   try {
     result = await app.launcher.launch(tweet, match.rule);
   } catch (err) {
-    if (err instanceof LaunchRefused) {
-      // The refusal is kept like the bot keeps it, so it shows under "Not funny enough" in the dashboard.
-      app.store.recordRefusal(
-        refusalRecord(err, {
-          tweet,
-          rule: match.rule,
-          model: app.settings.current.claudeModel,
-          dryRun: app.effectiveMode() !== "live",
-          startedAt,
-          finishedAt: new Date(),
-        }),
-      );
-      console.log(`refused: ${err.reason}`);
-      console.log(JSON.stringify(err.idea, null, 2));
-      await app.store.flush();
-      return;
-    }
     if (err instanceof LaunchSkipped) {
       console.log(`skipped: ${err.reason}`);
       await app.store.flush();
@@ -140,12 +122,6 @@ async function main(): Promise<void> {
     txHash: result.txHash,
     tokenAddress: result.tokenAddress,
     error: null,
-    verdict: {
-      score: result.idea.score,
-      joke: result.idea.joke,
-      threshold: match.rule.minScore,
-      hook: result.idea.hook,
-    },
   });
   console.log(
     JSON.stringify(

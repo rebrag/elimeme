@@ -10,7 +10,7 @@ import type { Settings } from "./dashboard/types.js";
 import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
-import { failedPair, LaunchRefused, LaunchSkipped, refusalRecord } from "./long/launch.js";
+import { LaunchSkipped } from "./long/launch.js";
 import { stampFile, watchFile } from "./runtime/file-watch.js";
 import { startHeartbeat } from "./runtime/heartbeat.js";
 import { registryDir } from "./runtime/registry.js";
@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   process.on("exit", releaseLock);
   const wallet = app.clients.account.address;
   const settingsPath = settingsFile(env.STATE_DIR);
-  const rulesPath = resolve(env.RULES_FILE);
+  const rulesPath = app.rulesFile;
 
   // Announce ourselves before the checks, so a dashboard sees "starting" rather than nothing for a few seconds.
   const instanceId = randomUUID();
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
   void syncTracking();
   const trackingTimer = setInterval(() => void syncTracking(), TRACKING_RECHECK_MS);
 
-  // ---- hot reload: settings.json and rules.yaml are re-read when they change on disk ----
+  // ---- hot reload: settings.json and the rules file are re-read when they change on disk ----
   async function reloadSettings(): Promise<void> {
     let next: Settings;
     try {
@@ -283,7 +283,7 @@ async function main(): Promise<void> {
 
   async function reloadRules(mtimeMs: number | null): Promise<void> {
     try {
-      const next = await loadRules(env.RULES_FILE);
+      const next = await loadRules(rulesPath);
       app.rules = next;
       status.rulesLoaded(mtimeMs, next.rules.length);
       log.info({ count: next.rules.length, rules: next.rules.map((r) => r.id) }, "rules reloaded");
@@ -291,7 +291,7 @@ async function main(): Promise<void> {
     } catch (err) {
       const message = (err as Error).message;
       status.rulesRejected(mtimeMs, message);
-      log.error({ err: message, file: rulesPath }, "rules.yaml rejected; previous rules stay in force");
+      log.error({ err: message, file: rulesPath }, "rules file rejected; previous rules stay in force");
     }
   }
 
@@ -366,7 +366,7 @@ async function main(): Promise<void> {
         id: tweet.id,
         handle: tweet.authorHandle,
         rule: rule.id,
-        pair: rule.autoPair ? "auto" : rule.pair.symbol,
+        pair: rule.pair.symbol,
         mode,
         text: tweet.text.slice(0, 140),
       },
@@ -376,14 +376,14 @@ async function main(): Promise<void> {
       const result = await app.launcher.launch(tweet, rule);
       const finishedAt = new Date();
       status.tweetOutcome(tweet.id, "launched", {
-        detail: `${result.name} ($${result.ticker}) ${result.idea.score}/10${result.dryRun ? " (dry run)" : ""}`,
+        detail: `${result.name} (${result.ticker})${result.dryRun ? " (dry run)" : ""}`,
       });
       app.store.recordLaunch({
         tweetId: tweet.id,
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: result.pair.symbol,
+        pairSymbol: rule.pair.symbol,
         name: result.name,
         ticker: result.ticker,
         dryRun: result.dryRun,
@@ -393,39 +393,12 @@ async function main(): Promise<void> {
         finishedAt: finishedAt.toISOString(),
         elapsedMs: finishedAt.getTime() - startedAt.getTime(),
         error: null,
-        verdict: {
-          score: result.idea.score,
-          joke: result.idea.joke,
-          threshold: rule.minScore,
-          hook: result.idea.hook,
-        },
       });
       log.info(
         { timings: result.timings, feedLagMs: startedAt.getTime() - tweet.receivedAt.getTime() },
         "launch pipeline done",
       );
     } catch (err) {
-      if (err instanceof LaunchRefused) {
-        const { idea } = err;
-        status.tweetOutcome(tweet.id, "refused", {
-          detail: `${idea.name} ($${idea.ticker}) ${idea.score}/10: ${idea.joke}`,
-        });
-        app.store.recordRefusal(
-          refusalRecord(err, {
-            tweet,
-            rule,
-            model: app.settings.current.claudeModel,
-            dryRun: mode !== "live",
-            startedAt,
-            finishedAt: new Date(),
-          }),
-        );
-        log.info(
-          { id: tweet.id, handle: tweet.authorHandle, rule: rule.id, idea },
-          `refused: not funny enough (${idea.score}/${err.threshold})`,
-        );
-        return;
-      }
       if (err instanceof LaunchSkipped) {
         status.tweetOutcome(tweet.id, "skipped", { detail: err.reason });
         log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${err.reason}`);
@@ -441,7 +414,7 @@ async function main(): Promise<void> {
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: failedPair(err, rule).symbol,
+        pairSymbol: rule.pair.symbol,
         name: "",
         ticker: "",
         dryRun: mode !== "live",

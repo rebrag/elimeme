@@ -116,7 +116,6 @@ const portfolio: Portfolio = {
     pacing: { challenges: 0, holdUntil: null },
   },
   tokens: [],
-  refused: [],
 };
 
 function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean } = {}) {
@@ -180,9 +179,6 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
       Promise.resolve(
         address.toLowerCase() === TOKEN.toLowerCase() ? `https://storage.long.xyz/tokens/${address}.png` : undefined,
       ),
-    ),
-    refusedImageSource: vi.fn((id: string) =>
-      Promise.resolve(id === "11:account:roblox:RBLX" ? "https://gmgn.ai/external-res/update_v2.webp" : undefined),
     ),
     invalidate: vi.fn(),
   };
@@ -298,7 +294,7 @@ describe("dashboard API", () => {
     expect(res.headers.get("etag")).toBe('"logo-1"');
     expect(res.headers.get("cache-control")).toBe("private, max-age=3600");
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("PNG!");
-    expect(images.get).toHaveBeenCalledWith(TOKEN.toLowerCase(), `https://storage.long.xyz/tokens/${TOKEN}.png`);
+    expect(images.get).toHaveBeenCalledWith(TOKEN, `https://storage.long.xyz/tokens/${TOKEN}.png`);
 
     const revalidate = await app.request(`/api/tokens/${TOKEN}/image`, { headers: { "If-None-Match": '"logo-1"' } });
     expect(revalidate.status).toBe(304);
@@ -312,20 +308,6 @@ describe("dashboard API", () => {
     const missing = await app.request(`/api/tokens/${TOKEN}/image`);
     expect(missing.status).toBe(404);
     expect((await missing.json()) as unknown).toMatchObject({ code: "no_image" });
-  });
-
-  it("serves the gmgn logo a refused idea would have copied through the same proxy", async () => {
-    const { app, images } = build();
-    const res = await app.request("/api/refused/11%3Aaccount%3Aroblox%3ARBLX/image");
-    expect(res.status).toBe(200);
-    expect(res.headers.get("etag")).toBe('"logo-1"');
-    expect(images.get).toHaveBeenCalledWith(
-      "refused-11-account-roblox-rblx",
-      "https://gmgn.ai/external-res/update_v2.webp",
-    );
-    const unknown = await app.request("/api/refused/12%3Aaccount%3Aroblox%3ARBLX/image");
-    expect(unknown.status).toBe(404);
-    expect((await unknown.json()) as unknown).toMatchObject({ code: "unknown_refusal" });
   });
 
   it("reports an upstream image failure as a 502 with its code", async () => {
@@ -475,10 +457,11 @@ describe("dashboard API", () => {
     expect(((await live.json()) as SettingsView).settings.mode).toBe("live");
   });
 
-  it("serves and edits rules.yaml with etag checks and validation", async () => {
-    const { app } = build();
+  it("serves and edits the wallet's rules with etag checks and validation", async () => {
+    const { app, rulesFile } = build();
     const view = (await (await app.request("/api/rules")).json()) as RulesView;
     expect(view.rules.map((r) => r.handle)).toEqual(["tesla", "nvidia"]);
+    expect(view).toMatchObject({ account: WALLET, file: rulesFile });
     expect(view.resolved).toMatchObject({ ok: true });
     expect(view.pairs.some((p) => p.symbol === "TSLA")).toBe(true);
 

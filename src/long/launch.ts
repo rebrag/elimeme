@@ -3,26 +3,15 @@ import type { Clients } from "./chain.js";
 import type { LongApi, PreparedLaunch } from "./api.js";
 import type { PrivySession } from "./privy.js";
 import { pickTicker, type TickerReader } from "./factory.js";
-import {
-  clearsBar,
-  LAUNCH_SCORE_MIN,
-  NO_IMAGE,
-  type CoinNamer,
-  type CoinIdea,
-  type ImageCheck,
-  type PairSource,
-  type Pairing,
-} from "../brain/claude.js";
+import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
-import type { LogoFinder, ReuseMatch } from "../brain/reuse.js";
-import type { Pair } from "../config/pairs.js";
+import type { LogoFinder } from "../brain/reuse.js";
 import type { ImageMode, ResolvedRule } from "../config/rules.js";
 import { effectiveImageMode } from "../config/settings.js";
 import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
-import type { RefusalRecord } from "../store/state.js";
 import { ROBINHOOD_EXPLORER_URL } from "./constants.js";
 
 /** What the launcher reads from the runtime settings; snapshotted once per launch. */
@@ -60,9 +49,6 @@ export interface LaunchResult {
   pairSymbol: string;
   numeraire: Address;
   idea: CoinIdea;
-  /** The pair the coin launched against, and whether the rule, the namer, or the fallback chose it. */
-  pair: Pair;
-  pairSource: PairSource;
   /** The image mode the launch ran with, after the global override. */
   imageMode: ImageMode;
   imageSource: ImageBytes["source"];
@@ -82,80 +68,6 @@ export class LaunchSkipped extends Error {
   }
 }
 
-/**
- * The judge scored its best idea below the bar. A kind of skip, so every caller that ignores skips ignores this
- * too, but it carries the idea so the refusal can be kept and reviewed. Thrown before any picture is made or
- * anything is uploaded: the naming call is the only credit spent. On a `reuse` rule the picture would have been
- * an existing coin's logo, which is a free search away, so `reuse` says which coin (or null when none qualified);
- * it is undefined on rules that draw their own picture.
- */
-export class LaunchRefused extends LaunchSkipped {
-  constructor(
-    readonly idea: CoinIdea,
-    /** The pair the idea was named against: the rule's, or the one picked for this post. */
-    readonly pair: Pair,
-    readonly threshold: number = LAUNCH_SCORE_MIN,
-    readonly reuse?: ReuseMatch | null,
-  ) {
-    super(`not funny enough: ${idea.name} ($${idea.ticker}) scored ${idea.score}/10, needs ${threshold}`);
-    this.name = "LaunchRefused";
-  }
-}
-
-/**
- * A launch that died after the pair was settled, wrapping the cause with the same message. On a rule that picks
- * the pair per post, the record needs this to say which pair the launch was for.
- */
-export class LaunchFailed extends Error {
-  constructor(
-    cause: Error,
-    readonly pair: Pair,
-  ) {
-    super(cause.message, { cause });
-    this.name = "LaunchFailed";
-  }
-}
-
-/** The pair a failed launch was for: the settled one when the failure came after naming, else the rule's. */
-export function failedPair(err: unknown, rule: ResolvedRule): Pair {
-  return err instanceof LaunchFailed ? err.pair : rule.pair;
-}
-
-/** What the namer is told about the pair under this rule. */
-export function pairingFor(rule: ResolvedRule): Pairing {
-  return rule.autoPair
-    ? { mode: "auto", choices: rule.pairChoices, fallback: rule.pair }
-    : { mode: "fixed", pair: rule.pair };
-}
-
-/** The record a refusal leaves in state.json; the bot and the dry-launch script write the same one. */
-export function refusalRecord(
-  err: LaunchRefused,
-  ctx: { tweet: TweetEvent; rule: ResolvedRule; model: string; dryRun: boolean; startedAt: Date; finishedAt: Date },
-): RefusalRecord {
-  const { idea } = err;
-  return {
-    tweetId: ctx.tweet.id,
-    tweetUrl: ctx.tweet.url,
-    handle: ctx.tweet.authorHandle,
-    text: ctx.tweet.text,
-    ruleId: ctx.rule.id,
-    pairSymbol: err.pair.symbol,
-    name: idea.name,
-    ticker: idea.ticker,
-    alternates: idea.alternates,
-    keyword: idea.keyword,
-    imagePrompt: idea.imagePrompt,
-    verdict: { score: idea.score, joke: idea.joke, threshold: err.threshold, hook: idea.hook },
-    model: ctx.model,
-    dryRun: ctx.dryRun,
-    startedAt: ctx.startedAt.toISOString(),
-    finishedAt: ctx.finishedAt.toISOString(),
-    elapsedMs: ctx.finishedAt.getTime() - ctx.startedAt.getTime(),
-    ...(err.reuse !== undefined ? { reuse: err.reuse } : {}),
-  };
-}
-
 function fill(template: string, tweet: TweetEvent): string {
   return template.replace(/\{handle\}/g, tweet.authorHandle).replace(/\{tweetUrl\}/g, tweet.url);
 }
@@ -164,23 +76,13 @@ export class Launcher {
   constructor(private readonly d: LaunchDeps) {}
 
   async launch(tweet: TweetEvent, rule: ResolvedRule): Promise<LaunchResult> {
-    const settled: { pair?: Pair } = {};
-    try {
-      return await this.run(tweet, rule, settled);
-    } catch (err) {
-      if (!settled.pair || err instanceof LaunchSkipped || !(err instanceof Error)) throw err;
-      throw new LaunchFailed(err, settled.pair);
-    }
-  }
-
-  /** The pipeline; `settled.pair` is filled in as soon as the pair is known so `launch` can label a failure. */
-  private async run(tweet: TweetEvent, rule: ResolvedRule, settled: { pair?: Pair }): Promise<LaunchResult> {
     const t0 = Date.now();
     const timings: Record<string, number> = {};
     const mark = (k: string) => (timings[k] = Date.now() - t0);
     const { log } = this.d;
     const settings = this.d.settings();
     const mode = effectiveImageMode(rule, settings.imageSource);
+    const pair = rule.pair;
     const wallet = this.d.clients.account.address;
 
     // 0. A reply or quote is named together with its parent post; the feed only names the parent, so fetch its text.
@@ -217,43 +119,18 @@ export class Launcher {
     // 2. Think and authenticate concurrently.
     // The keyword only themes the cached fallback picture; on generate rules it would steer the idea away from the tweet.
     const hint = mode === "generate" ? undefined : rule.keyword;
-    const [named, token, check, tweetPicture] = await Promise.all([
-      this.d.brain.coinIdea(tweet, pairingFor(rule), hint),
+    const [idea, token, check, tweetPicture] = await Promise.all([
+      this.d.brain.coinIdea(tweet, pair, hint),
       this.d.privy.getAccessToken(),
       inspection,
       picture,
     ]);
     mark("think");
-    // On an auto rule the pair is the namer's: the post's company, or the fallback when it found none.
-    const { idea, pair, pairSource } = named;
-    settled.pair = pair;
-    log.info(
-      {
-        idea,
-        pair: pair.symbol,
-        pairSource,
-        pick: named.pick,
-        check,
-        image: firstImage,
-        parent: tweet.parent?.url,
-        imageMode: mode,
-      },
-      "coin idea",
-    );
-
-    // The judge's verdict ends the launch here when the joke is not funny enough for this rule: nothing below this
-    // line runs, so a refusal spends the naming call (and the picture check a rule may have asked for) and nothing
-    // more. A rule with `minScore: 0` is never refused; the score is still on the record. A reuse rule's picture
-    // is an existing coin's logo, named by a gmgn search that costs no credits, so the record says which one it
-    // would have copied.
-    if (!clearsBar(idea, rule.minScore)) {
-      const reuse = mode === "reuse" ? ((await this.d.reuse.findMatch(idea, tweet.id)) ?? null) : undefined;
-      throw new LaunchRefused(idea, pair, rule.minScore, reuse);
-    }
+    log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
 
     // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([
-      this.chooseImage(rule, pair, mode, settings, idea, tweet, tweetPicture, check),
+      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check),
       pickTicker(this.d.factory, idea.ticker, idea.alternates),
     ]);
     mark("image+ticker");
@@ -296,8 +173,6 @@ export class Launcher {
       pairSymbol: pair.symbol,
       numeraire: pair.address as Address,
       idea,
-      pair,
-      pairSource,
       imageMode: mode,
       imageSource: image.source,
       imageCid,
@@ -356,7 +231,6 @@ export class Launcher {
    */
   private async chooseImage(
     rule: ResolvedRule,
-    pair: Pair,
     mode: ImageMode,
     settings: LaunchSettings,
     idea: CoinIdea,
@@ -377,12 +251,12 @@ export class Launcher {
         const reference =
           tweetPicture ??
           (parentImage && tweet.mediaUrls.length === 0 ? await images.download(parentImage) : undefined);
-        if (reference) return await images.remix(idea.imagePrompt, pair.name, reference, tweet.id, timeout);
+        if (reference) return await images.remix(idea.imagePrompt, rule.pair.name, reference, tweet.id, timeout);
       } catch (err) {
         warn("image remix failed", err);
       }
       try {
-        return await images.generateFresh(idea.imagePrompt, pair.name, tweet.id, timeout);
+        return await images.generateFresh(idea.imagePrompt, rule.pair.name, tweet.id, timeout);
       } catch (err) {
         warn("image generation failed", err);
       }
@@ -403,7 +277,7 @@ export class Launcher {
       const live = await images.cached(idea.keyword);
       if (live) return live;
       try {
-        return await images.generate(idea.keyword, pair.name, settings.liveImageTimeoutMs);
+        return await images.generate(idea.keyword, rule.pair.name, settings.liveImageTimeoutMs);
       } catch (err) {
         warn(`live image generation for "${idea.keyword}" failed`, err);
       }

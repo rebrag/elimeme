@@ -1,5 +1,5 @@
 /**
- * Editing rules.yaml from the dashboard without losing what makes the file readable: comments, blank lines and
+ * Editing the rules file from the dashboard without losing what makes the file readable: comments, blank lines and
  * the one-line flow rules. Edits go through the yaml Document API, so only the values that changed are touched,
  * and every save is validated with the bot's own loader before it lands.
  */
@@ -44,14 +44,12 @@ const RULE_KEYS = [
   "pattern",
   "handles",
   "pair",
-  "fallbackPair",
   "keyword",
   "fallbackImage",
   "image",
   "requireImage",
   "requireMeme",
   "minWords",
-  "minScore",
   "includeReplies",
   "includeRetweets",
   "includeQuotes",
@@ -69,14 +67,13 @@ const DEFAULT_KEYS = [
   "description",
   "maxPerHour",
   "maxPerDay",
-  "fallbackPair",
 ] as const satisfies readonly (keyof RawRulesDefaults)[];
 
 function parse(text: string): Document {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) {
     throw new RulesError(
-      `rules.yaml does not parse: ${doc.errors.map((e) => e.message).join("; ")}`,
+      `the rules file does not parse: ${doc.errors.map((e) => e.message).join("; ")}`,
       400,
       "invalid_yaml",
     );
@@ -208,7 +205,7 @@ export async function saveRulesText(
   validateRulesText(nextText, pairs);
   const current = await readRulesFile(file);
   if (current.etag !== expectedEtag) {
-    throw new RulesError("rules.yaml changed since it was loaded; reload and try again", 409, "etag_conflict");
+    throw new RulesError("the rules changed since they were loaded; reload and try again", 409, "etag_conflict");
   }
   const tmp = `${file}.tmp`;
   await writeFile(tmp, nextText, "utf8");

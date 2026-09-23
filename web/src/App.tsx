@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { estimateLaunch, formatCost, refusalsCost } from "../../src/config/pricing.js";
+import { estimateLaunch } from "../../src/config/pricing.js";
 import type { ClaimRecord } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
 import { BotPanel } from "./components/BotPanel.js";
@@ -9,7 +9,6 @@ import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { HowItWorks } from "./components/HowItWorks.js";
-import { LaunchViewToggle, loadLaunchView, saveLaunchView, type LaunchView } from "./components/LaunchViewToggle.js";
 import { LogTail } from "./components/LogTail.js";
 import { Modal } from "./components/Modal.js";
 import { Panel } from "./components/Panel.js";
@@ -28,6 +27,7 @@ import { useSettings } from "./hooks/useSettings.js";
 import { useSwaps } from "./hooks/useSwaps.js";
 import { claimableRows } from "./lib/claims.js";
 import { rulesCostInput } from "./lib/costs.js";
+import { shortAddress } from "./lib/format.js";
 import { DEFAULT_DIRECTION, isSortKey, sortTokens, type SortDirection, type SortKey } from "./lib/sort.js";
 import { DESKTOP_QUERY, effectiveView, isQuadrant, loadView, saveView, type Quadrant, type View } from "./lib/views.js";
 
@@ -83,12 +83,6 @@ export function App() {
   const { data, error, loading, refreshing, updatedAt, refresh } = usePortfolio();
   const [claims, setClaims] = useState<ClaimRecord[]>([]);
   const [sort, setSort] = useState<SortState>(loadSort);
-  /** Which list the Launches panel shows: the coins on chain, or the ideas the judge refused. */
-  const [launchView, setLaunchView] = useState<LaunchView>(loadLaunchView);
-  const onLaunchView = useCallback((next: LaunchView) => {
-    setLaunchView(next);
-    saveLaunchView(next);
-  }, []);
   /** When the convert panel was opened (ms), or null while closed; the panel shows sales started since then. */
   const [convertOpenedAt, setConvertOpenedAt] = useState<number | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -155,18 +149,17 @@ export function App() {
   const claimable = data ? claimableRows(data, claims).length > 0 : false;
   const claiming = claims.some((c) => c.status === "pending");
 
-  const rulesHint = rules.view
-    ? `${rules.view.rules.length} rules${rules.view.resolved.ok ? "" : " · file rejected"}`
-    : "";
+  // The rules belong to the hot wallet: every checkout using this key edits the same file, outside the repo.
+  const rulesHint = rules.view ? (
+    <span title={`Stored in ${rules.view.file}. A running bot applies a saved change within a second.`}>
+      {rules.view.rules.length} rules for {shortAddress(rules.view.account)}
+      {rules.view.resolved.ok ? "" : " · file rejected"}
+    </span>
+  ) : (
+    ""
+  );
   const launchesHint = data
     ? `${data.tokens.length} live${data.summary.failedLaunches > 0 ? ` · ${data.summary.failedLaunches} failed` : ""}`
-    : "";
-  // What judging the refused ideas cost: one naming call each, priced by the model that judged it.
-  const refusedCost = data ? refusalsCost(data.refused.map((r) => r.model)) : null;
-  const refusedHint = data
-    ? data.refused.length === 0
-      ? "none refused yet"
-      : `${data.refused.length} refused · ≈ ${formatCost(refusedCost)} in Claude credits judging them`
     : "";
   const settingsHint = settings.view
     ? `${settings.view.settings.mode} · images: ${settings.view.settings.imageSource === "rules" ? "per rule" : settings.view.settings.imageSource}`
@@ -210,41 +203,16 @@ export function App() {
           <Panel
             title="Launches"
             className="launches"
-            hint={launchView === "refused" ? refusedHint : launchesHint}
+            hint={launchesHint}
             actions={
-              <>
-                <LaunchViewToggle
-                  view={launchView}
-                  counts={{ launched: data?.tokens.length ?? 0, refused: data?.refused.length ?? 0 }}
-                  onChange={onLaunchView}
-                />
-                {launchView === "launched" && tokens.length > 0 && (
-                  <SortControl sortKey={sort.key} direction={sort.direction} onChange={onSortChange} />
-                )}
-              </>
+              tokens.length > 0 ? (
+                <SortControl sortKey={sort.key} direction={sort.direction} onChange={onSortChange} />
+              ) : undefined
             }
             hidden={quadHidden("launches")}
           >
             {loading && !data ? (
               <SkeletonCards />
-            ) : launchView === "refused" ? (
-              data && data.refused.length === 0 ? (
-                <div className="empty">
-                  <h2>Nothing refused yet</h2>
-                  <p>
-                    Ideas the judge scores below the bar land here with the ticker, the joke and why it fell short. Only
-                    the naming call is spent on them; nothing is drawn or uploaded.
-                  </p>
-                </div>
-              ) : (
-                data && (
-                  <div className="grid">
-                    {data.refused.map((r) => (
-                      <TokenCard key={r.id} token={r} onClaimed={onClaimed} explorerBase={EXPLORER} />
-                    ))}
-                  </div>
-                )
-              )
             ) : data && data.tokens.length === 0 ? (
               <div className="empty">
                 <h2>No launches yet</h2>

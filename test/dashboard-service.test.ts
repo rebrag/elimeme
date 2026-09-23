@@ -112,35 +112,6 @@ describe("PortfolioService", () => {
     state.recordLaunch(
       launch({ tweetId: "10", dryRun: true, txHash: null, tokenAddress: "0x0000000000000000000000000000000000000010" }),
     );
-    state.recordRefusal({
-      tweetId: "11",
-      tweetUrl: "https://x.com/roblox/status/11",
-      handle: "roblox",
-      text: "Our Q3 developer update is live",
-      ruleId: "account:roblox:RBLX",
-      pairSymbol: "RBLX",
-      name: "Quarterly Update",
-      ticker: "UPDATE",
-      alternates: ["DEVLOG"],
-      keyword: "spreadsheet",
-      imagePrompt: "a bored cat asleep on a spreadsheet",
-      verdict: { score: 2, joke: "a company announcement with no pun in it", threshold: 7, hook: "none" },
-      model: "claude-sonnet-5",
-      dryRun: false,
-      startedAt: "2026-09-13T03:00:00.000Z",
-      finishedAt: "2026-09-13T03:00:03.000Z",
-      elapsedMs: 3000,
-      reuse: {
-        chain: "sol",
-        address: "So1",
-        name: "Quarterly Update",
-        symbol: "UPDATE",
-        logoUrl: "https://gmgn.ai/external-res/update_v2.webp",
-        tier: "name",
-        athMarketCap: 250_000,
-        holders: 1200,
-      },
-    });
     await state.flush();
 
     store = new DashboardStore(dir);
@@ -216,7 +187,7 @@ describe("PortfolioService", () => {
   it("gives a launch the chain shows this wallet sent a card of its own, and leaves the bot's own to its record", async () => {
     const h = await harness();
     h.chain.push(
-      // The bot's own launch, which the scan finds too: the bot's record (tweet, rule, verdict) is the one shown.
+      // The bot's own launch, which the scan finds too: the bot's record (tweet, rule) is the one shown.
       chainLaunch({ token: TOKEN, txHash: TX, ticker: "RIA", launchedAt: "2026-09-13T02:00:54.000Z" }),
       // Launched from j7tracker with the same key; the bot never saw it.
       chainLaunch({}),
@@ -231,7 +202,6 @@ describe("PortfolioService", () => {
       address: OTHER,
       name: "First Life on Mars",
       pair: { symbol: "RBLX", name: "Roblox", address: NUMERAIRE, decimals: 18 },
-      verdict: null,
       errors: [],
       // The post the token metadata links to stands in for the trigger tweet the bot would have recorded.
       links: { tweet: OTHER_TWEET_URL, x: null, explorer: `https://robinhoodchain.blockscout.com/tx/${OTHER_TX}` },
@@ -268,9 +238,7 @@ describe("PortfolioService", () => {
     const h = await harness();
     // long.xyz takes a moment to answer, as it does for real; the first read must not wait for it.
     const fees = h.api.getBuilderFees.getMockImplementation()!;
-    h.api.getBuilderFees.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve(fees()), 0)),
-    );
+    h.api.getBuilderFees.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(fees()), 0)));
     const { first, portfolio } = await h.settled();
     // The first read did not wait for long.xyz: the card was there with its figures on the way.
     expect(first.tokens[0]).toMatchObject({ ticker: "RIA", fees: null, market: null, errors: [] });
@@ -302,58 +270,11 @@ describe("PortfolioService", () => {
     expect(portfolio.summary.netUsd).toBeCloseTo(2.81 + 2.0044e-5 - 4e-13, 6);
   });
 
-  it("lists the judge's refusals with the pair's name, the verdict and the tweet", async () => {
-    const h = await harness();
-    const portfolio = await h.service.getPortfolio();
-    expect(portfolio.tokens.map((t) => t.ticker)).toEqual(["RIA"]);
-    expect(portfolio.tokens[0]?.verdict).toBeNull();
-    expect(portfolio.refused).toHaveLength(1);
-    expect(portfolio.refused[0]).toMatchObject({
-      id: "11:account:roblox:RBLX",
-      ticker: "UPDATE",
-      name: "Quarterly Update",
-      alternates: ["DEVLOG"],
-      pair: { symbol: "RBLX", name: "Roblox" },
-      launch: { handle: "roblox", rule: "account:roblox:RBLX", dryRun: false, elapsedMs: 3000 },
-      verdict: { score: 2, threshold: 7, hook: "none" },
-      model: "claude-sonnet-5",
-      links: { tweet: "https://x.com/roblox/status/11" },
-      tweet: { id: "11", text: "hello world" },
-      reuse: {
-        imageUrl: "/api/refused/11%3Aaccount%3Aroblox%3ARBLX/image",
-        chain: "sol",
-        name: "Quarterly Update",
-        symbol: "UPDATE",
-        tier: "name",
-        athMarketCap: 250_000,
-        holders: 1200,
-      },
-    });
-    expect(await h.service.refusedImageSource("11:account:roblox:RBLX")).toBe(
-      "https://gmgn.ai/external-res/update_v2.webp",
-    );
-    expect(await h.service.refusedImageSource("12:account:roblox:RBLX")).toBeUndefined();
-  });
-
-  it("stands the judged text in for a refusal's tweet when X will not serve the post", async () => {
-    const h = await harness();
-    h.tweets.fetch.mockImplementation(() => Promise.resolve(undefined));
-    const portfolio = await h.service.getPortfolio(true);
-    expect(portfolio.tokens[0]?.tweet).toBeNull();
-    expect(portfolio.refused[0]?.tweet).toMatchObject({
-      id: "11",
-      authorHandle: "roblox",
-      text: "Our Q3 developer update is live",
-      mediaUrls: [],
-    });
-  });
-
   it("fetches tweets and receipts once and keeps them in the store", async () => {
     const h = await harness();
     await h.service.getPortfolio();
     await h.service.getPortfolio(true);
-    // One lookup for the launch's tweet and one for the refusal's.
-    expect(h.tweets.fetch).toHaveBeenCalledTimes(2);
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
     expect(h.publicClient.getTransactionReceipt).toHaveBeenCalledTimes(1);
     expect(h.store.getTweet("2098954989926584345")?.text).toBe("hello world");
     expect(h.store.getReceipt(TX)?.gasWei).toBe("200");
@@ -376,8 +297,8 @@ describe("PortfolioService", () => {
     // The Refresh button insists.
     await h.service.getPortfolio(true);
     expect(h.api.getBuilderFees).toHaveBeenCalledTimes(2);
-    // The launch's tweet and the refusal's were each asked for once; a miss waits before it is asked again.
-    expect(h.tweets.fetch).toHaveBeenCalledTimes(2);
+    // The tweet was asked for once; a miss waits before it is asked again.
+    expect(h.tweets.fetch).toHaveBeenCalledTimes(1);
   });
 
   it("serves stale figures while refreshing, keeps them through a failed refresh, and awaits one token on demand", async () => {

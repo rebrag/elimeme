@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { formatEther, parseEther } from "viem";
 import { loadEnv, type Env } from "./config/env.js";
 import { loadRules, type RulesConfig } from "./config/rules.js";
+import { ensureRulesFile, resolveRulesFile } from "./config/rules-file.js";
 import {
   effectiveImageMode,
   readSettings,
@@ -37,7 +38,9 @@ export interface SettingsState {
 
 export interface App {
   env: Env;
-  /** Replaceable: the bot swaps in a freshly loaded rules.yaml while running. */
+  /** The wallet's rules file (or the RULES_FILE override), absolute. */
+  rulesFile: string;
+  /** Replaceable: the bot swaps in a freshly loaded rules file while running. */
   rules: RulesConfig;
   settings: SettingsState;
   seeds: SettingsSeeds;
@@ -84,7 +87,10 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
     read = { settings: resolveSettings({}, seeds), exists: false, mtimeMs: null };
   }
   const settings: SettingsState = { current: read.settings, error: settingsError };
-  let rules = await loadRules(env.RULES_FILE);
+  const rulesFile = resolveRulesFile(env);
+  const seeded = await ensureRulesFile(rulesFile);
+  if (seeded !== "existing") log.info({ file: rulesFile, from: seeded }, "rules file created for this wallet");
+  let rules = await loadRules(rulesFile);
   const clients = createClients(env.HOT_WALLET_PRIVATE_KEY, env.ROBINHOOD_RPC_URL);
   const api = new LongApi();
   logPacerHolds(log);
@@ -113,6 +119,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
 
   const app: App = {
     env,
+    rulesFile,
     get rules() {
       return rules;
     },
@@ -176,7 +183,7 @@ export async function runChecks(app: App, opts: CheckOptions): Promise<CheckResu
   push(
     "rules",
     true,
-    `${app.rules.rules.length} rule(s): ${app.rules.rules.map((r) => `${r.id}->${r.autoPair ? `auto|${r.pair.symbol}` : r.pair.symbol}`).join(", ")}`,
+    `${app.rules.rules.length} rule(s): ${app.rules.rules.map((r) => `${r.id}->${r.pair.symbol}`).join(", ")}`,
   );
 
   try {

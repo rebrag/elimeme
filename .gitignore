@@ -6,3 +6,5 @@ state/
 *.log
 test/fixtures/captured/
 web/dist/
+# Rules live per wallet under ~/.elimeme/accounts/<address>/; a leftover checkout copy is only a migration source.
+rules.yaml
