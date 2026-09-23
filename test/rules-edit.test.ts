@@ -15,27 +15,23 @@ import {
 import type { RawRule } from "../src/dashboard/types.js";
 
 const pairs = await loadPairs();
-const shipped = await readFile(new URL("../rules.yaml", import.meta.url), "utf8");
+/** The starter set a new account is seeded from; the rules in use live outside the repo. */
+const shipped = await readFile(new URL("../rules.example.yaml", import.meta.url), "utf8");
 
 function rulesOf(text: string) {
   return inspectRules(text, pairs).rules.map((r, index) => ({ ...r, index }));
 }
 
 describe("rules editing", () => {
-  it("inspects the shipped file: defaults, every rule, and a clean resolution", () => {
+  it("inspects the starter file: defaults, every rule, and a clean resolution", () => {
     const view = inspectRules(shipped, pairs);
-    // The caps are tuned from the dashboard, so the test checks their shape rather than the values of the day.
     expect(view.defaults?.maxPerHour).toBeGreaterThan(0);
     expect(view.defaults?.maxPerDay).toBeGreaterThanOrEqual(view.defaults?.maxPerHour ?? 0);
-    expect(view.rules.length).toBeGreaterThan(20);
-    // The rules are edited from the dashboard too (pairs included), so the test looks for a fixture rule rather
-    // than a position or a pair of the day.
-    const nate = view.rules.find((r) => r.type === "account" && r.handle === "natan_benish");
-    expect(nate).toBeDefined();
-    // His audience buys on the name, so the judge is switched off for him and the file says so.
-    expect(nate?.minScore).toBe(0);
+    expect(view.rules.length).toBeGreaterThanOrEqual(3);
+    const trump = view.rules.find((r) => r.type === "account" && r.handle === "realdonaldtrump");
+    expect(trump).toMatchObject({ pair: "DJT", requireMeme: true, image: "tweet" });
     expect(view.resolved).toMatchObject({ ok: true });
-    if (view.resolved.ok) expect(view.resolved.ids).toContain(`account:natan_benish:${nate?.pair}`);
+    if (view.resolved.ok) expect(view.resolved.ids).toContain("account:realdonaldtrump:DJT");
   });
 
   it("changes one value on a flow rule and leaves everything else byte for byte", () => {
@@ -55,27 +51,24 @@ describe("rules editing", () => {
     expect(original).toMatch(/ }$/);
     expect(changed).toEqual([original!.replace(/ }$/, ", cooldownMinutes: 3 }")]);
     expect(out.includes("\r\n")).toBe(eol === "\r\n");
-    expect(out).toContain("# ---- Other direct accounts ----");
+    expect(out).toContain("# ---- Company accounts ----");
     expect(out.startsWith("# Watch rules. First match wins")).toBe(true);
   });
 
   it("deletes a key, edits a block rule, and keeps its comment", () => {
     const rules = rulesOf(shipped);
     const edited = rules.map((r) => {
-      if (r.handle !== "natan_benish") return r;
+      if (r.handle !== "realdonaldtrump") return r;
       const rest = { ...r };
-      delete rest.minScore;
+      delete rest.requireMeme;
       return { ...rest, image: "reuse" as const, cooldownMinutes: 5 };
     });
     const out = applyRulesEdit(shipped, { defaults: null, rules: edited }).replace(/\r\n/g, "\n");
-    expect(out).not.toContain("minScore: 0");
+    expect(out).not.toContain("requireMeme");
     expect(out).toContain("    image: reuse\n    cooldownMinutes: 5\n");
-    expect(out).toContain("# Nate (LONG): posts, replies, and quotes");
+    expect(out).toContain("# Trump: only posts that carry a meme image");
     expect(out).not.toContain("defaults:");
-    // Dropping the defaults took `fallbackPair` with them, which the shipped auto rules need: the file says why.
-    expect(inspectRules(out, pairs).resolved).toMatchObject({ ok: false, error: /pair "auto" needs a fallbackPair/ });
-    const kept = applyRulesEdit(shipped, { defaults: { fallbackPair: "AI" }, rules: edited });
-    expect(inspectRules(kept, pairs).resolved).toMatchObject({ ok: true });
+    expect(inspectRules(out, pairs).resolved).toMatchObject({ ok: true });
   });
 
   it("adds a rule as a one-liner, reorders, and drops what is missing", () => {
@@ -92,7 +85,7 @@ describe("rules editing", () => {
     const view = inspectRules(out, pairs);
     expect(view.rules.map((r) => r.handle)).toEqual(["newguy", "nvidia", "tesla"]);
     expect(out).toContain("  - { type: account, handle: newguy, pair: NVDA, keyword: chips }\n");
-    expect(out).not.toContain("natan_benish");
+    expect(out).not.toContain("realdonaldtrump");
   });
 
   it("writes a long new rule as a block and defaults when the file had none", () => {

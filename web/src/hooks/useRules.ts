@@ -13,7 +13,7 @@ export interface RulesState {
   saveRaw: (raw: string) => Promise<boolean>;
 }
 
-/** rules.yaml as the dashboard sees it; `reloadKey` changes when the bot reports a new file mtime. */
+/** The wallet's rules as the dashboard sees them; `reloadKey` changes when the bot reports a new file mtime. */
 export function useRules(reloadKey: string): RulesState {
   const [view, setView] = useState<RulesView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function useRules(reloadKey: string): RulesState {
         return true;
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 409) {
-          setNotice("rules.yaml changed elsewhere; reloaded it, please apply your change again.");
+          setNotice("The rules changed elsewhere; reloaded them, please apply your change again.");
           await reload();
         } else {
           setNotice(err instanceof Error ? err.message : String(err));

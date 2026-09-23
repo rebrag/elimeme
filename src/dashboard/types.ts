@@ -144,18 +144,6 @@ export interface TweetView extends TweetContent {
   fetchedAt: string;
 }
 
-/** The judge's verdict on a coin idea: the score decided whether it launched, the joke says why. */
-export interface VerdictView {
-  /** 1 to 10, how funny the ticker is with zero context. */
-  score: number;
-  /** What the pun is and why it works, or why the best candidate fell short. */
-  joke: string;
-  /** The score a launch needed at the time. */
-  threshold: number;
-  /** What in the post justified launching now, "none" for a routine post, null for verdicts from before the gate. */
-  hook: string | null;
-}
-
 /** Where the dashboard learned of a launch: the bot's own log, or the chain (launched from this wallet elsewhere). */
 export type LaunchOrigin = "bot" | "chain";
 
@@ -187,50 +175,8 @@ export interface TokenView {
   tweet: TweetView | null;
   /** Latest claim for this token, if any. */
   claim: ClaimRecord | null;
-  /** What the judge scored it; null for launches from before the judge. */
-  verdict: VerdictView | null;
   /** Per-source failures; the card still renders with the fields that loaded. */
   errors: string[];
-}
-
-/** The existing gmgn.ai coin whose logo a refused idea on a `reuse` rule would have copied. */
-export interface ReusedLogoView {
-  /** The dashboard route that serves the logo. */
-  imageUrl: string;
-  chain: string;
-  name: string;
-  symbol: string;
-  /** Whether it was the same-named coin or only one sharing the ticker's word. */
-  tier: "name" | "ticker";
-  athMarketCap: number;
-  holders: number;
-}
-
-/**
- * A coin idea the judge scored below the bar. No token exists: nothing was drawn, uploaded or sent, so the only
- * credits spent were the naming call. Listed under "Not funny enough" so the scoring can be reviewed.
- */
-export interface RefusedIdeaView {
-  /** Tweet id plus rule id: a tweet is judged at most once per rule. */
-  id: string;
-  ticker: string;
-  name: string;
-  alternates: string[];
-  keyword: string;
-  imagePrompt: string;
-  pair: { symbol: string; name: string };
-  launch: { startedAt: string; handle: string; rule: string; dryRun: boolean; elapsedMs: number };
-  verdict: VerdictView;
-  /** The Claude model that judged it, for the credits estimate. */
-  model: string;
-  links: { tweet: string };
-  /** The trigger tweet: from X when it serves it, else rebuilt from the text the judge read. */
-  tweet: TweetView | null;
-  /**
-   * On a `reuse` rule, the coin whose logo the launch would have copied, or null when gmgn had none. Absent when
-   * the rule draws its own picture (the `imagePrompt` is then all there is to show).
-   */
-  reuse?: ReusedLogoView | null;
 }
 
 export interface NumeraireHolding {
@@ -271,8 +217,6 @@ export interface Summary {
 export interface Portfolio {
   summary: Summary;
   tokens: TokenView[];
-  /** Ideas the judge refused, newest first. */
-  refused: RefusedIdeaView[];
 }
 
 export interface HealthView {
@@ -346,10 +290,9 @@ export type InstancePhase = "starting" | "running" | "stopping";
 
 /**
  * What the bot did with a tweet it picked up from the feed. "unmatched" is where every tweet starts; a matching
- * rule moves it through "launching" to "launched" or "failed", unless the mode or the guard stopped it first, or
- * the judge scored the idea below the bar ("refused").
+ * rule moves it through "launching" to "launched" or "failed", unless the mode or the guard stopped it first.
  */
-export type FeedOutcome = "unmatched" | "paused" | "skipped" | "refused" | "launching" | "launched" | "failed";
+export type FeedOutcome = "unmatched" | "paused" | "skipped" | "launching" | "launched" | "failed";
 
 /** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
 export interface FeedTweet extends TweetContent {
@@ -478,17 +421,14 @@ export interface SettingsView {
   applied: (InstanceRecord["settings"] & { effectiveMode: BotMode }) | null;
 }
 
-/** A rule as written in rules.yaml (before pair resolution and defaults), for the editor. */
+/** A rule as written in the rules file (before pair resolution and defaults), for the editor. */
 export interface RawRule {
   type: "account" | "keyword";
   handle?: string;
   pattern?: string;
   handles?: string[];
   id?: string;
-  /** A pair symbol or address, or "auto" for the namer to pick the pair the post is about. */
   pair: string;
-  /** With `pair: auto`, the pair used when the namer finds no company in the post; the defaults' when unset. */
-  fallbackPair?: string;
   keyword?: string;
   fallbackImage?: string;
   cooldownMinutes?: number;
@@ -500,8 +440,6 @@ export interface RawRule {
   requireImage?: boolean;
   minWords?: number;
   requireMeme?: boolean;
-  /** The funny score a launch needs under this rule (0 to 10); the judge's default when unset, 0 never refuses. */
-  minScore?: number;
   image?: "cached" | "generate" | "tweet" | "reuse";
 }
 
@@ -514,11 +452,12 @@ export interface RawRulesDefaults {
   description?: string;
   maxPerHour?: number;
   maxPerDay?: number;
-  /** The pair `pair: auto` rules fall back to. */
-  fallbackPair?: string;
 }
 
 export interface RulesView {
+  /** The wallet the rules belong to. */
+  account: Address;
+  /** Where they are stored: ELIMEME_HOME/accounts/<address>/rules.yaml, or the RULES_FILE override. */
   file: string;
   /** Hash of the file text; a save must present the etag it loaded, or it is refused. */
   etag: string;

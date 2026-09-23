@@ -37,11 +37,18 @@ const EnvSchema = z.object({
     .default("0.002")
     .transform((v) => Number(v))
     .pipe(z.number().nonnegative()),
-  RULES_FILE: z.string().default("rules.yaml"),
+  /**
+   * Overrides where the rules live (scratch dry-runs, tests). Unset, they are the hot wallet's own file under
+   * ELIMEME_HOME/accounts/<address>/rules.yaml; see config/rules-file.ts.
+   */
+  RULES_FILE: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   STATE_DIR: z.string().default("state"),
   CACHE_DIR: z.string().default("cache"),
   LOG_LEVEL: z.string().default("info"),
-  CLAUDE_MODEL: z.string().default("claude-opus-5"),
+  CLAUDE_MODEL: z.string().default("claude-sonnet-5"),
   IMAGE_MODEL: z.string().default("gpt-image-1"),
   LIVE_IMAGE_TIMEOUT_MS: z
     .string()

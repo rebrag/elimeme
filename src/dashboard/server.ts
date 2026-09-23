@@ -16,7 +16,7 @@ import type { Logger } from "../logger.js";
 import { ROBINHOOD_CHAIN_ID } from "../long/constants.js";
 import { BotError, type BotService } from "./bots.js";
 import { ClaimError, type ClaimService } from "./claims.js";
-import { ImageError, refusedImageKey, tokenImageKey, type TokenImage, type TokenImageProxy } from "./images.js";
+import { ImageError, type TokenImageProxy } from "./images.js";
 import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
 import { SwapError, type SwapService } from "./swaps.js";
@@ -37,7 +37,7 @@ export interface SettingsDeps {
 }
 
 export interface RulesDeps {
-  /** Absolute path of the rules.yaml this dashboard edits. */
+  /** Absolute path of the rules file this dashboard edits: the wallet's own, or the RULES_FILE override. */
   file: string;
   pairs: Pair[];
 }
@@ -141,31 +141,18 @@ export function createDashboardApp(d: ServerDeps): Hono {
     return c.json(token);
   });
 
-  const serveImage = (c: Context, image: TokenImage | null) => {
+  // Logos come through here rather than straight from storage.long.xyz; see TokenImageProxy for why.
+  app.get("/api/tokens/:address/image", async (c) => {
+    const address = c.req.param("address");
+    const source = await d.portfolio.imageSource(address);
+    if (!source) return c.json<ApiError>({ error: "Unknown token", code: "unknown_token" }, 404);
+    const image = await d.images.get(address, source);
     if (!image) return c.json<ApiError>({ error: "No image", code: "no_image" }, 404);
     c.header("ETag", image.etag);
     c.header("Cache-Control", "private, max-age=3600");
     if (c.req.header("if-none-match") === image.etag) return c.body(null, 304);
     c.header("Content-Type", image.mime);
     return c.body(new Uint8Array(image.bytes));
-  };
-
-  // Logos come through here rather than straight from storage.long.xyz; see TokenImageProxy for why.
-  app.get("/api/tokens/:address/image", async (c) => {
-    const address = c.req.param("address");
-    const key = tokenImageKey(address);
-    const source = key && (await d.portfolio.imageSource(address));
-    if (!key || !source) return c.json<ApiError>({ error: "Unknown token", code: "unknown_token" }, 404);
-    return serveImage(c, await d.images.get(key, source));
-  });
-
-  // The gmgn.ai logo a refused idea on a reuse rule would have copied, through the same proxy.
-  app.get("/api/refused/:id/image", async (c) => {
-    const id = c.req.param("id");
-    const key = refusedImageKey(id);
-    const source = key && (await d.portfolio.refusedImageSource(id));
-    if (!key || !source) return c.json<ApiError>({ error: "Unknown refusal", code: "unknown_refusal" }, 404);
-    return serveImage(c, await d.images.get(key, source));
   });
 
   app.post("/api/tokens/:address/claim", async (c) => {
@@ -278,7 +265,7 @@ export function createDashboardApp(d: ServerDeps): Hono {
     return c.json(await settingsView());
   });
 
-  // ---- rules.yaml ----
+  // ---- rules ----
 
   const rulesView = async (): Promise<RulesView> => {
     const doc = await readRulesFile(d.rules.file);
@@ -289,6 +276,7 @@ export function createDashboardApp(d: ServerDeps): Hono {
       inspection = { defaults: null, rules: [], resolved: { ok: false, error: (err as Error).message } };
     }
     return {
+      account: d.wallet,
       file: d.rules.file,
       etag: doc.etag,
       mtimeMs: doc.mtimeMs,
@@ -304,7 +292,7 @@ export function createDashboardApp(d: ServerDeps): Hono {
     const edit = (await parseBody(c, RulesBody)) as unknown as RulesEdit;
     const current = await readRulesFile(d.rules.file);
     if (current.etag !== edit.etag) {
-      throw new RulesError("rules.yaml changed since it was loaded; reload and try again", 409, "etag_conflict");
+      throw new RulesError("the rules changed since they were loaded; reload and try again", 409, "etag_conflict");
     }
     const next = applyRulesEdit(current.text, edit);
     await saveRulesText(d.rules.file, next, edit.etag, d.rules.pairs);

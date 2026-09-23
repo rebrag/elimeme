@@ -5,12 +5,15 @@
  */
 import { loadEnv } from "../src/config/env.js";
 import { loadRules } from "../src/config/rules.js";
+import { ensureRulesFile, resolveRulesFile } from "../src/config/rules-file.js";
 import { ImageService } from "../src/brain/images.js";
 import { logger } from "../src/logger.js";
 
 const env = loadEnv();
 const force = process.argv.includes("--force");
-const rules = await loadRules(env.RULES_FILE);
+const rulesFile = resolveRulesFile(env);
+await ensureRulesFile(rulesFile);
+const rules = await loadRules(rulesFile);
 const images = new ImageService(env.CACHE_DIR, logger, env.OPENAI_API_KEY, env.IMAGE_MODEL);
 if (!images.canGenerate) {
   console.error("OPENAI_API_KEY is not set; nothing to do");

@@ -9,7 +9,6 @@ const OUTCOME_COPY: Record<FeedOutcome, string> = {
   unmatched: "",
   paused: "paused",
   skipped: "skipped",
-  refused: "not funny",
   launching: "launching",
   launched: "launched",
   failed: "failed",

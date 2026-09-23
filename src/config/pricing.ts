@@ -2,11 +2,9 @@
  * What a launch costs in API credits, estimated from list prices and the shape of the bot's calls.
  * Pure data and arithmetic with no Node imports, so the dashboard bundle uses the same numbers as the bot.
  *
- * Only two things spend credits: Claude (one naming call per judged tweet, plus one vision call when a rule needs
- * the tweet's picture classified) and the image model (one picture per launch in generate mode, or as a fallback).
- * The naming call is also the judge: it scores the idea, and a score below the bar ends the launch right there,
- * so a refused tweet spends the naming call and nothing else. gmgn.ai, long.xyz, IPFS uploads and the RPC are
- * free; gas is paid in ETH and shown elsewhere.
+ * Only two things spend credits: Claude (one naming call per launch, plus one vision call when a rule needs the
+ * tweet's picture classified) and the image model (one picture per launch in generate mode, or as a fallback).
+ * gmgn.ai, long.xyz, IPFS uploads and the RPC are free; gas is paid in ETH and shown elsewhere.
  */
 import type { ImageMode, RulesConfig } from "./rules.js";
 import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
@@ -44,17 +42,12 @@ export const IMAGE_PRICES: Record<string, ImagePrice> = {
 };
 
 /**
- * Token counts of the bot's two Claude calls at low effort. The naming call was measured on 2026-09-20 over 48
- * calls on Sonnet 5 and Opus 5: about 3,330 tokens of cacheable prefix (the judge's system prompt plus the
- * structured-output schema) and about 330 tokens of tweet and company dossier, with 100 to 500 tokens of output
- * including the brief thinking, the joke and the logo scene (a refusal writes less). The vision call carries one
- * picture (about 1,400 tokens at 1024x1024) and is estimated.
- * The prefix is sent with a cache marker, so a tweet that arrives within five minutes of the last one reads it
- * at a tenth of the price (measured: about $0.004 on Sonnet 5 and $0.009 on Opus 5 per warm call); the figures
- * here assume no cache hit, which is the ceiling.
+ * Rough token counts of the bot's two Claude calls at low effort: the naming call carries the system prompt, the
+ * structured-output schema and the tweet; the vision call carries one picture (about 1,400 tokens at 1024x1024).
+ * Output includes the model's brief thinking.
  */
 export const CALL_TOKENS = {
-  naming: { input: 3650, output: 250 },
+  naming: { input: 900, output: 350 },
   vision: { input: 1600, output: 150 },
 } as const;
 
@@ -64,25 +57,9 @@ export function textCallCost(model: string, tokens: { input: number; output: num
   return (tokens.input * price.inputPerMTok + tokens.output * price.outputPerMTok) / 1_000_000;
 }
 
-/** One coin-naming call, which is also the funny judgement: spent on every judged tweet, launched or refused. */
+/** One coin-naming call. */
 export function namingCost(claudeModel: string): number | null {
   return textCallCost(claudeModel, CALL_TOKENS.naming);
-}
-
-/** What a refused idea cost: the naming call alone, since the refusal comes before any picture or upload. */
-export function refusalCost(claudeModel: string): number | null {
-  return namingCost(claudeModel);
-}
-
-/** The credits a list of refusals spent, by the model each one names; null when any model has no price. */
-export function refusalsCost(models: readonly string[]): number | null {
-  let total = 0;
-  for (const model of models) {
-    const usd = refusalCost(model);
-    if (usd === null) return null;
-    total += usd;
-  }
-  return total;
 }
 
 /** One picture classification (animal? meme?). */
@@ -160,8 +137,6 @@ export interface LaunchEstimate {
   claudeModel: string;
   imageModel: string;
   naming: number | null;
-  /** What a tweet the judge refuses costs: the naming call, spent before anything else happens. */
-  perRefusal: number | null;
   /** Per vision call; charged on cached-mode launches with a picture and on requireMeme rules. */
   vision: number | null;
   /** The image spend of the mode in force, or null when it varies per rule ("rules" source). */
@@ -223,7 +198,6 @@ export function estimateLaunch(
     claudeModel: settings.claudeModel,
     imageModel: settings.imageModel,
     naming,
-    perRefusal: refusalCost(settings.claudeModel),
     vision,
     image,
     perLaunch: { low, high },
@@ -233,14 +207,13 @@ export function estimateLaunch(
   };
 }
 
-/** One line for logs and the CLI: `≈ $0.005 to $0.010 per launch, ≈ $0.004 per refused idea, at most ≈ $2.00 a day`. */
+/** One line for logs and the CLI: `≈ $0.005 to $0.010 per launch, at most ≈ $2.00 a day`. */
 export function describeEstimate(e: LaunchEstimate): string {
   const { low, high } = e.perLaunch;
   if (low === null || high === null) return `unknown (no price on file for ${e.unknown.join(", ")})`;
   const range = low === high ? `≈ ${formatCost(low)}` : `≈ ${formatCost(low)} to ${formatCost(high)}`;
-  const refused = e.perRefusal !== null ? `, ≈ ${formatCost(e.perRefusal)} per refused idea` : "";
   const cap = e.perDayMax !== null ? `, at most ≈ ${formatCost(e.perDayMax)} a day at the caps` : "";
-  return `${range} per launch${refused}${cap} (list prices as of ${e.asOf})`;
+  return `${range} per launch${cap} (list prices as of ${e.asOf})`;
 }
 
 /** "$0.005", "$0.042", "$1.20"; "n/a" without a price. */

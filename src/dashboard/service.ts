@@ -6,21 +6,12 @@ import type { LongApi } from "../long/api.js";
 import { activePool, type BuilderFees, type LongAsset } from "../long/assets.js";
 import { longTokenImageUrl, longTokenUrl, ROBINHOOD_EXPLORER_URL } from "../long/constants.js";
 import { ERC20_ABI } from "../long/fees.js";
-import { readState, stateFile, type LaunchRecord, type RefusalRecord } from "../store/state.js";
-import { refusedImagePath, tokenImagePath } from "./images.js";
+import { readState, stateFile, type LaunchRecord } from "../store/state.js";
+import { tokenImagePath } from "./images.js";
 import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled } from "./pnl.js";
 import type { EthUsdSource } from "./prices.js";
 import type { ChainLaunch, DashboardStore } from "./store.js";
-import type {
-  FeesView,
-  HoldingsView,
-  MarketView,
-  NumeraireHolding,
-  Portfolio,
-  RefusedIdeaView,
-  TokenView,
-  TweetView,
-} from "./types.js";
+import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView, TweetView } from "./types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 
 export interface PortfolioDeps {
@@ -123,13 +114,8 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
   return results;
 }
 
-/** A refusal's id in the dashboard: tweet id plus rule id, since a tweet is judged at most once per rule. */
-export function refusalId(r: Pick<RefusalRecord, "tweetId" | "ruleId">): string {
-  return `${r.tweetId}:${r.ruleId}`;
-}
-
 /**
- * A launch the dashboard tracks, in the bot's record shape. One found only on chain has no tweet, rule or verdict
+ * A launch the dashboard tracks, in the bot's record shape. One found only on chain has no tweet or rule
  * on record, and carries its pair as the factory recorded it.
  */
 export type TrackedLaunch =
@@ -224,7 +210,7 @@ export class PortfolioService {
   private readonly feesCache = new Map<string, Figure<BuilderFees>>();
   private portfolio: Cached<Portfolio> | undefined;
   private inflight: Promise<Portfolio> | undefined;
-  private stateCache: { mtimeMs: number; launches: LaunchRecord[]; refusals: RefusalRecord[] } | undefined;
+  private stateCache: { mtimeMs: number; launches: LaunchRecord[] } | undefined;
   /** Tweet ids X refused, with the time of the last attempt. */
   private readonly tweetMisses = new Map<string, number>();
 
@@ -234,8 +220,8 @@ export class PortfolioService {
     return this.d.wallet;
   }
 
-  /** The bot's launch log and its refusals, re-read only when state.json changed on disk. */
-  private async state(): Promise<{ launches: LaunchRecord[]; refusals: RefusalRecord[] }> {
+  /** The bot's launch log, re-read only when state.json changed on disk. */
+  private async state(): Promise<{ launches: LaunchRecord[] }> {
     let mtimeMs = -1;
     try {
       mtimeMs = (await stat(stateFile(this.d.stateDir))).mtimeMs;
@@ -244,22 +230,12 @@ export class PortfolioService {
     }
     if (this.stateCache && this.stateCache.mtimeMs === mtimeMs) return this.stateCache;
     const state = await readState(this.d.stateDir);
-    this.stateCache = { mtimeMs, launches: [...state.launches], refusals: [...state.refusals] };
+    this.stateCache = { mtimeMs, launches: [...state.launches] };
     return this.stateCache;
   }
 
   async launches(): Promise<LaunchRecord[]> {
     return (await this.state()).launches;
-  }
-
-  /** Ideas the judge refused, newest first. */
-  async refusals(): Promise<RefusalRecord[]> {
-    return [...(await this.state()).refusals].reverse();
-  }
-
-  /** Where gmgn hosts the logo a refused idea would have copied; undefined for unknown ids and ideas without one. */
-  async refusedImageSource(id: string): Promise<string | undefined> {
-    return (await this.refusals()).find((r) => refusalId(r) === id)?.reuse?.logoUrl;
   }
 
   async liveLaunches(chainMode: "serve" | "revalidate" = "serve"): Promise<TrackedLaunch[]> {
@@ -533,54 +509,6 @@ export class PortfolioService {
     return out;
   }
 
-  /**
-   * A refused idea as the card shows it. The tweet comes from X like a launch's does, but a refusal is kept for
-   * reviewing the judge, so when X will not serve the post the text the judge read stands in for it.
-   */
-  private async refusedView(r: RefusalRecord): Promise<RefusedIdeaView> {
-    const pair = this.d.pairs.find((p) => p.symbol === r.pairSymbol);
-    const fetched = await this.tweet(r);
-    const tweet: TweetView = fetched ?? {
-      id: tweetIdFromLaunch(r) ?? r.tweetId,
-      url: r.tweetUrl,
-      text: r.text,
-      authorName: r.handle,
-      authorHandle: r.handle,
-      avatarUrl: null,
-      mediaUrls: [],
-      createdAt: r.startedAt,
-      fetchedAt: r.finishedAt,
-    };
-    const id = refusalId(r);
-    return {
-      id,
-      ticker: r.ticker,
-      name: r.name,
-      alternates: r.alternates,
-      keyword: r.keyword,
-      imagePrompt: r.imagePrompt,
-      pair: { symbol: r.pairSymbol, name: pair?.name ?? r.pairSymbol },
-      launch: { startedAt: r.startedAt, handle: r.handle, rule: r.ruleId, dryRun: r.dryRun, elapsedMs: r.elapsedMs },
-      verdict: { ...r.verdict, hook: r.verdict.hook ?? null },
-      model: r.model,
-      links: { tweet: r.tweetUrl },
-      tweet,
-      ...(r.reuse === undefined
-        ? {}
-        : {
-            reuse: r.reuse && {
-              imageUrl: refusedImagePath(id),
-              chain: r.reuse.chain,
-              name: r.reuse.name,
-              symbol: r.reuse.symbol,
-              tier: r.reuse.tier,
-              athMarketCap: r.reuse.athMarketCap,
-              holders: r.reuse.holders,
-            },
-          }),
-    };
-  }
-
   private async build(modes: Modes): Promise<Portfolio> {
     const launches = await this.launches();
     const live = await this.liveLaunches(modes === REVALIDATE ? "revalidate" : "serve");
@@ -588,11 +516,10 @@ export class PortfolioService {
     // chain that the bot never logged.
     const withTx = [...launches.filter((l) => !l.dryRun && l.txHash), ...live.filter((l) => l.origin === "chain")];
 
-    const [ethUsd, ethBalanceWei, launchGas, refused, sources] = await Promise.all([
+    const [ethUsd, ethBalanceWei, launchGas, sources] = await Promise.all([
       this.d.prices.get(),
       this.d.publicClient.getBalance({ address: this.d.wallet }),
       mapLimit(withTx, CONCURRENCY, (l) => this.gasWei(l.txHash)),
-      mapLimit(await this.refusals(), CONCURRENCY, (r) => this.refusedView(r)),
       mapLimit(live, CONCURRENCY, async (launch): Promise<TokenSources> => {
         const address = getAddress(launch.tokenAddress as string);
         const mode = modes(address);
@@ -698,7 +625,6 @@ export class PortfolioService {
         },
       },
       tokens,
-      refused,
     };
   }
 
@@ -807,7 +733,6 @@ export class PortfolioService {
       holdings,
       tweet: s.tweet,
       claim: this.d.store.latestClaimFor(s.address) ?? null,
-      verdict: s.launch.verdict ? { ...s.launch.verdict, hook: s.launch.verdict.hook ?? null } : null,
       errors,
     };
   }

@@ -37,13 +37,9 @@ function coin(over: Partial<GmgnCoin> & { name: string }): GmgnCoin {
 }
 
 const idea: CoinIdea = {
-  hook: "the jacket",
-  launch: true,
-  score: 8,
   name: "Jensen Huang",
   ticker: "JENSEN",
   alternates: ["HUANG", "JHH", "LEATHER"],
-  joke: "The leather jacket is the real CEO",
   keyword: "leather jacket",
   imagePrompt: "A cartoon in a leather jacket",
 };
@@ -211,28 +207,6 @@ describe("GmgnLogoFinder", () => {
     expect(headers["User-Agent"]).toBe(BROWSER_USER_AGENT);
     expect(headers["Referer"]).toBe("https://gmgn.ai/");
     expect(await readFile(join(dir, "images", "reused", "tweet-42.webp"))).toEqual(Buffer.from(WEBP));
-  });
-
-  it("names the coin it would copy from without downloading the logo", async () => {
-    const requests: { url: string; init: RequestInit }[] = [];
-    const coins = [coin({ name: "Jensen Huang", ath_market_cap: 50_000, holder_count: 321 })];
-    const finder = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, requests }));
-    expect(await finder.findMatch(idea, "m1")).toEqual({
-      chain: "sol",
-      address: "addr-Jensen Huang",
-      name: "Jensen Huang",
-      symbol: "JENSENHUANG",
-      logoUrl: "https://gmgn.ai/external-res/JensenHuang_v2.webp",
-      tier: "name",
-      athMarketCap: 50_000,
-      holders: 321,
-    });
-    expect(requests.every((r) => r.url.startsWith(GMGN_SEARCH_URL))).toBe(true);
-
-    const nothing = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins: [], requests: [] }));
-    expect(await nothing.findMatch(idea, "m2")).toBeUndefined();
-    const blocked = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ searchStatus: 403, requests: [] }));
-    expect(await blocked.findMatch(idea, "m3")).toBeUndefined();
   });
 
   it("returns undefined without downloading when nothing qualifies", async () => {
