@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   }
   const kind = (kindArg ?? (parentId ? "reply" : "original")) as TweetKind;
 
-  const app = await buildApp();
+  const app = await buildApp({ spendSource: "dry-launch" });
   const now = new Date();
   const tweet: TweetEvent = {
     id: `synthetic-${now.getTime()}`,
@@ -99,22 +99,26 @@ async function main(): Promise<void> {
   try {
     result = await app.launcher.launch(tweet, match.rule);
   } catch (err) {
+    const dryRun = app.effectiveMode() !== "live";
     if (err instanceof LaunchSkipped) {
       console.log(`skipped: ${err.reason}`);
-      await app.store.flush();
+      app.spend.outcome(tweet.id, "skipped", err.reason, dryRun);
+      await Promise.all([app.store.flush(), app.spend.flush()]);
       return;
     }
     record({
       name: "",
       ticker: "",
-      dryRun: app.effectiveMode() !== "live",
+      dryRun,
       txHash: null,
       tokenAddress: null,
       error: (err as Error).message,
     });
-    await app.store.flush();
+    app.spend.outcome(tweet.id, "failed", (err as Error).message, dryRun);
+    await Promise.all([app.store.flush(), app.spend.flush()]);
     throw err;
   }
+  app.spend.outcome(tweet.id, "launched", `${result.name} ($${result.ticker})`, result.dryRun);
   record({
     name: result.name,
     ticker: result.ticker,
@@ -136,7 +140,7 @@ async function main(): Promise<void> {
       2,
     ),
   );
-  await app.store.flush();
+  await Promise.all([app.store.flush(), app.spend.flush()]);
 }
 
 await main();

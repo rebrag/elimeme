@@ -10,17 +10,25 @@ import type { ImageMode, RulesConfig } from "./rules.js";
 import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
 
 /** List prices were checked on this date; the dashboard shows it next to every estimate. */
-export const PRICING_AS_OF = "2026-09-19";
+export const PRICING_AS_OF = "2026-09-23";
 
 export interface TextPrice {
   inputPerMTok: number;
   outputPerMTok: number;
+  /** Cache reads, where a model has its own rate; otherwise a tenth of the input price. */
+  cacheReadPerMTok?: number;
 }
+
+/** Prompt-cache writes cost more than plain input: 1.25x for the 5-minute TTL, 2x for the 1-hour one. */
+const CACHE_WRITE_5M = 1.25;
+const CACHE_WRITE_1H = 2;
+const CACHE_READ = 0.1;
 
 /** USD per million tokens, Anthropic first-party API rates. */
 export const CLAUDE_PRICES: Record<string, TextPrice> = {
-  "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-fable-5-1": { inputPerMTok: 10, outputPerMTok: 50, cacheReadPerMTok: 0.25 },
   "claude-fable-5": { inputPerMTok: 10, outputPerMTok: 50 },
+  "claude-opus-5-5": { inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2 },
   "claude-opus-5": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-8": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-7": { inputPerMTok: 5, outputPerMTok: 25 },
@@ -33,13 +41,68 @@ export const CLAUDE_PRICES: Record<string, TextPrice> = {
 export interface ImagePrice {
   /** USD for one 1024x1024 picture at the quality the bot asks for (medium); an edit costs about the same. */
   perImage: number;
+  /** USD per million tokens, for pricing a call from the usage OpenAI reports. */
+  textInPerMTok: number;
+  imageInPerMTok: number;
+  outputPerMTok: number;
   note?: string;
 }
 
 export const IMAGE_PRICES: Record<string, ImagePrice> = {
-  "gpt-image-1": { perImage: 0.042, note: "OpenAI retires gpt-image-1 on 2026-10-23" },
-  "gpt-image-2": { perImage: 0.053 },
+  "gpt-image-1": {
+    perImage: 0.042,
+    textInPerMTok: 5,
+    imageInPerMTok: 10,
+    outputPerMTok: 40,
+    note: "OpenAI retires gpt-image-1 on 2026-10-23",
+  },
+  "gpt-image-2": { perImage: 0.053, textInPerMTok: 5, imageInPerMTok: 8, outputPerMTok: 30 },
 };
+
+/** Tokens one Claude call used, as the API bills them. `input` excludes the cached parts. */
+export interface ClaudeTokens {
+  input: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** What one Claude call cost, from the usage the API returned; null for a model with no price on file. */
+export function claudeCallCost(model: string, t: ClaudeTokens): number | null {
+  const price = CLAUDE_PRICES[model];
+  if (!price) return null;
+  const inRate = price.inputPerMTok;
+  const readRate = price.cacheReadPerMTok ?? inRate * CACHE_READ;
+  return (
+    (t.input * inRate +
+      t.cacheWrite5m * inRate * CACHE_WRITE_5M +
+      t.cacheWrite1h * inRate * CACHE_WRITE_1H +
+      t.cacheRead * readRate +
+      t.output * price.outputPerMTok) /
+    1_000_000
+  );
+}
+
+/** Tokens one picture call used, as OpenAI reports them. */
+export interface ImageTokens {
+  textIn: number;
+  imageIn: number;
+  output: number;
+}
+
+/**
+ * What one picture call cost: its tokens at the model's rates when OpenAI reported usage, else the per-picture list
+ * price. null for a model with no price on file.
+ */
+export function imageCallCost(model: string, t: ImageTokens | null): number | null {
+  const price = IMAGE_PRICES[model];
+  if (!price) return null;
+  if (!t) return price.perImage;
+  return (
+    (t.textIn * price.textInPerMTok + t.imageIn * price.imageInPerMTok + t.output * price.outputPerMTok) / 1_000_000
+  );
+}
 
 /**
  * Rough token counts of the bot's two Claude calls at low effort: the naming call carries the system prompt, the

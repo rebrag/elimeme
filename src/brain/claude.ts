@@ -3,7 +3,10 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { TweetEvent } from "../feed/types.js";
 import type { Pair } from "../config/pairs.js";
+import { claudeCallCost, type ClaudeTokens } from "../config/pricing.js";
 import { live, type Live } from "../config/settings.js";
+import type { SpendPurpose, SpendTag } from "../dashboard/types.js";
+import { NO_SPEND, type SpendSink } from "../store/spend.js";
 import type { ImageBytes } from "./images.js";
 
 /** long.xyz accepts up to 40 characters for a coin name. */
@@ -58,9 +61,24 @@ Rules:
 - imagePrompt: the logo you would draw for this coin. One specific comic scene that shows what the ticker word means in this tweet, so the picture and the ticker belong together: concrete nouns, an action, a mood. No text in the image.
 - Keep it fun and fast. Output only the structured object.`;
 
+/** `tag` names the launch a call is made for, so its cost is booked against that tweet. */
 export interface CoinNamer {
-  coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea>;
-  inspectImage(image: ImageBytes): Promise<ImageCheck>;
+  coinIdea(tweet: TweetEvent, pair: Pair, hint?: string, tag?: SpendTag): Promise<CoinIdea>;
+  inspectImage(image: ImageBytes, tag?: SpendTag): Promise<ImageCheck>;
+}
+
+/** The billed token counts in a Messages API usage block. */
+export function claudeTokens(usage: Anthropic.Usage): ClaudeTokens {
+  const written = usage.cache_creation_input_tokens ?? 0;
+  const oneHour = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  return {
+    input: usage.input_tokens,
+    // Without the TTL breakdown every write is taken as the 5-minute kind, the only one the bot asks for.
+    cacheWrite5m: usage.cache_creation?.ephemeral_5m_input_tokens ?? written - oneHour,
+    cacheWrite1h: oneHour,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    output: usage.output_tokens,
+  };
 }
 
 type ImageMediaType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
@@ -92,18 +110,22 @@ export class Brain implements CoinNamer {
     apiKey: string,
     /** A plain model id, or a thunk that reads the current setting. */
     private readonly model: Live<string> = "claude-opus-5",
+    private readonly spend: SpendSink = NO_SPEND,
   ) {
     this.client = new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 });
   }
 
-  async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string): Promise<CoinIdea> {
-    const res = await this.client.messages.parse({
-      model: live(this.model),
-      max_tokens: 1024,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
-      messages: [{ role: "user", content: coinIdeaPrompt(tweet, pair, hint) }],
-    });
+  async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string, tag?: SpendTag): Promise<CoinIdea> {
+    const model = live(this.model);
+    const res = await this.metered("naming", model, tag, () =>
+      this.client.messages.parse({
+        model,
+        max_tokens: 1024,
+        system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
+        output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
+        messages: [{ role: "user", content: coinIdeaPrompt(tweet, pair, hint) }],
+      }),
+    );
     if (res.stop_reason === "refusal") {
       throw new Error(`Claude refused coin naming: ${res.stop_details?.explanation ?? "no explanation"}`);
     }
@@ -117,32 +139,65 @@ export class Brain implements CoinNamer {
    * The bytes are sent inline: the launcher has already downloaded the picture, and the API's own fetcher is
    * refused by some image hosts.
    */
-  async inspectImage(image: ImageBytes): Promise<ImageCheck> {
-    const res = await this.client.messages.parse({
-      model: live(this.model),
-      max_tokens: 256,
-      output_config: { effort: "low", format: zodOutputFormat(ImageCheckSchema) },
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: mediaType(image.mime),
-                data: Buffer.from(image.bytes).toString("base64"),
+  async inspectImage(image: ImageBytes, tag?: SpendTag): Promise<ImageCheck> {
+    const model = live(this.model);
+    const res = await this.metered("image-check", model, tag, () =>
+      this.client.messages.parse({
+        model,
+        max_tokens: 256,
+        output_config: { effort: "low", format: zodOutputFormat(ImageCheckSchema) },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: mediaType(image.mime),
+                  data: Buffer.from(image.bytes).toString("base64"),
+                },
               },
-            },
-            {
-              type: "text",
-              text: "Classify this image: does it prominently feature an animal (real or cartoon), and is it an internet meme rather than a plain photo, screenshot, chart, or document? Answer with the structured object.",
-            },
-          ],
-        },
-      ],
-    });
+              {
+                type: "text",
+                text: "Classify this image: does it prominently feature an animal (real or cartoon), and is it an internet meme rather than a plain photo, screenshot, chart, or document? Answer with the structured object.",
+              },
+            ],
+          },
+        ],
+      }),
+    );
     if (res.stop_reason === "refusal" || !res.parsed_output) return NO_IMAGE;
     return res.parsed_output;
+  }
+
+  /** Runs one API call and books what it cost; a refusal is still a billed response, a thrown call is not priced. */
+  private async metered<R extends { usage: Anthropic.Usage }>(
+    purpose: SpendPurpose,
+    model: string,
+    tag: SpendTag | undefined,
+    call: () => Promise<R>,
+  ): Promise<R> {
+    const started = Date.now();
+    const base = { provider: "anthropic" as const, purpose, model, tag: tag ?? null };
+    let res: R;
+    try {
+      res = await call();
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.spend.call({ ...base, ok: false, error, ms: Date.now() - started, tokens: null, usd: null, basis: null });
+      throw err;
+    }
+    const t = claudeTokens(res.usage);
+    this.spend.call({
+      ...base,
+      ok: true,
+      error: null,
+      ms: Date.now() - started,
+      tokens: { input: t.input, cacheWrite: t.cacheWrite5m + t.cacheWrite1h, cacheRead: t.cacheRead, output: t.output },
+      usd: claudeCallCost(model, t),
+      basis: "tokens",
+    });
+    return res;
   }
 }

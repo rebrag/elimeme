@@ -7,6 +7,7 @@ import { BottomNav } from "./components/BottomNav.js";
 import { ClaimAllPanel } from "./components/ClaimAllPanel.js";
 import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
+import { CreditsView } from "./components/CreditsView.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { HowItWorks } from "./components/HowItWorks.js";
 import { LogTail } from "./components/LogTail.js";
@@ -239,6 +240,8 @@ export function App() {
             <LogTail pid={here?.pid ?? null} open />
           </Panel>
         )}
+
+        {effective === "credits" && <CreditsView />}
 
         {effective === "history" && (
           <div className="view view--history">

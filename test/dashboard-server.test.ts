@@ -8,14 +8,17 @@ import { ClaimError, type ClaimService } from "../src/dashboard/claims.js";
 import { ImageError, type TokenImageProxy } from "../src/dashboard/images.js";
 import { createDashboardApp, REQUEST_HEADER_VALUE } from "../src/dashboard/server.js";
 import type { PortfolioService } from "../src/dashboard/service.js";
+import { SpendReader } from "../src/dashboard/spend.js";
 import { SwapError, type SwapService } from "../src/dashboard/swaps.js";
 import type {
+  ApiError,
   BotOverview,
   ClaimRecord,
   Portfolio,
   RulesView,
   SettingsSeeds,
   SettingsView,
+  SpendView,
   SwapQuoteView,
   SwapRecord,
 } from "../src/dashboard/types.js";
@@ -108,6 +111,8 @@ const portfolio: Portfolio = {
     gasUsd: null,
     soldWei: "0",
     soldUsd: null,
+    apiUsd: 0,
+    apiSince: null,
     netUsd: null,
     tokenCount: 0,
     failedLaunches: 0,
@@ -212,12 +217,14 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
   };
   const refreshFees = vi.fn(() => Promise.resolve({}));
   const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
+  const spend = new SpendReader(join(dir, "spend.jsonl"));
   const app = createDashboardApp({
     portfolio: portfolioService as unknown as PortfolioService,
     claims: claims as unknown as ClaimService,
     swaps: swaps as unknown as SwapService,
     bots: bots as unknown as BotService,
     images: images as unknown as TokenImageProxy,
+    spend,
     settings: { stateDir: dir, seeds, envLive: opts.envLive ?? false, canGenerate: true },
     rules: { file: rulesFile, pairs },
     refreshFees,
@@ -226,7 +233,7 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     allowedOrigins: ["http://127.0.0.1:4780"],
     log: log as never,
   });
-  return { app, claims, swaps, refreshFees, portfolioService, bots, images, dir, rulesFile };
+  return { app, claims, swaps, refreshFees, portfolioService, bots, images, dir, rulesFile, spend };
 }
 
 const guarded = { "X-Requested-With": REQUEST_HEADER_VALUE };
@@ -244,6 +251,36 @@ describe("dashboard API", () => {
     const res = await app.request("/api/portfolio?fresh=1");
     expect(res.status).toBe(200);
     expect(((await res.json()) as Portfolio).summary.wallet).toBe(WALLET);
+  });
+
+  it("serves the API-credit ledger for a range and refuses an unknown range", async () => {
+    const { app, dir } = build();
+    const call = {
+      v: 1,
+      type: "call",
+      at: new Date().toISOString(),
+      source: "bot",
+      provider: "anthropic",
+      purpose: "naming",
+      model: "claude-sonnet-5",
+      ok: true,
+      error: null,
+      ms: 800,
+      tokens: { input: 900, cacheWrite: 0, cacheRead: 0, output: 300 },
+      usd: 0.0048,
+      basis: "tokens",
+      tag: { tweetId: "1", handle: "tesla", ruleId: "tesla", dryRun: false },
+    };
+    writeFileSync(join(dir, "spend.jsonl"), `${JSON.stringify(call)}\n`, "utf8");
+    const res = await app.request("/api/spend?range=24h");
+    expect(res.status).toBe(200);
+    const view = (await res.json()) as SpendView;
+    expect(view).toMatchObject({ range: "24h", calls: 1, usd: 0.0048 });
+    expect(view.recent[0]).toMatchObject({ purpose: "naming", outcome: "pending" });
+    expect(((await (await app.request("/api/spend")).json()) as SpendView).range).toBe("7d");
+    const bad = await app.request("/api/spend?range=1y");
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as ApiError).code).toBe("invalid_range");
   });
 
   it("refuses mutations that do not come from the dashboard page", async () => {

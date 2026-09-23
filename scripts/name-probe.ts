@@ -13,6 +13,7 @@ import { loadPairs } from "../src/config/pairs.js";
 import { Brain } from "../src/brain/claude.js";
 import { SyndicationParentFetcher } from "../src/feed/parent.js";
 import { logger } from "../src/logger.js";
+import { SpendLedger, spendFile } from "../src/store/spend.js";
 import type { TweetEvent } from "../src/feed/types.js";
 
 function arg(name: string): string | undefined {
@@ -57,14 +58,20 @@ async function main(): Promise<void> {
     raw: null,
   };
   if (parent) console.log(`parent @${parent.authorHandle}: ${parent.text.replace(/\s+/g, " ").slice(0, 160)}`);
-  const brain = new Brain(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL);
-  for (let i = 0; i < runs; i++) {
-    const t0 = Date.now();
-    const idea = await brain.coinIdea(tweet, pair);
-    console.log(
-      `${String(Date.now() - t0).padStart(5)}ms  ${idea.ticker.padEnd(9)} ${idea.name.padEnd(26)} alt=${idea.alternates.join("/")}`,
-    );
-    console.log(`         image: ${idea.imagePrompt}`);
+  const spend = new SpendLedger(spendFile(env.STATE_DIR), "name-probe", logger);
+  const brain = new Brain(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL, spend);
+  try {
+    for (let i = 0; i < runs; i++) {
+      const t0 = Date.now();
+      const idea = await brain.coinIdea(tweet, pair);
+      console.log(
+        `${String(Date.now() - t0).padStart(5)}ms  ${idea.ticker.padEnd(9)} ${idea.name.padEnd(26)} alt=${idea.alternates.join("/")}`,
+      );
+      console.log(`         image: ${idea.imagePrompt}`);
+    }
+  } finally {
+    // A failed call is booked too, so the ledger must reach the disk before an error ends the process.
+    await spend.flush();
   }
 }
 

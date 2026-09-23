@@ -94,7 +94,7 @@ describe("PortfolioService", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function harness() {
+  async function harness(spendTotal: { usd: number; since: string | null } = { usd: 0, since: null }) {
     const state = new StateStore(dir);
     await state.load();
     state.recordLaunch(launch({}));
@@ -169,6 +169,7 @@ describe("PortfolioService", () => {
       pairs,
       tweets: tweets,
       chainLaunches,
+      spend: { total: () => Promise.resolve(spendTotal) },
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
     });
     /**
@@ -268,6 +269,14 @@ describe("PortfolioService", () => {
       claimedUsd: 0.5,
     });
     expect(portfolio.summary.netUsd).toBeCloseTo(2.81 + 2.0044e-5 - 4e-13, 6);
+  });
+
+  it("takes the API credits on record off net P&L and reports them with the date the record starts", async () => {
+    const h = await harness({ usd: 0.5, since: "2026-09-23T10:00:00.000Z" });
+    const { portfolio } = await h.settled();
+    expect(portfolio.summary.apiUsd).toBe(0.5);
+    expect(portfolio.summary.apiSince).toBe("2026-09-23T10:00:00.000Z");
+    expect(portfolio.summary.netUsd).toBeCloseTo(2.81 + 2.0044e-5 - 4e-13 - 0.5, 6);
   });
 
   it("fetches tweets and receipts once and keeps them in the store", async () => {

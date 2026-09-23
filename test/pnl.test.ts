@@ -48,7 +48,7 @@ describe("pnl helpers", () => {
     expect(addUsd()).toBe(0);
   });
 
-  it("summarizes net P&L as claimable + holdings - gas, without double counting claimed fees", () => {
+  it("summarizes net P&L as claimable + holdings + sold - gas - API credits, without double counting claimed fees", () => {
     const totals = summarize({
       ethBalanceWei: 10n ** 16n,
       ethUsd: 2000,
@@ -60,12 +60,13 @@ describe("pnl helpers", () => {
       gasWeiClaims: 10n ** 15n,
       gasWeiSwaps: 5n * 10n ** 14n,
       receivedWeiSwaps: 10n ** 15n,
+      apiUsd: 0.75,
     });
     expect(totals.ethBalanceUsd).toBe(20);
     expect(totals.holdingsUsd).toBe(6);
     expect(totals.gasUsd).toBe(5);
     expect(totals.soldUsd).toBe(2);
-    expect(totals.netUsd).toBe(13);
+    expect(totals.netUsd).toBe(12.25);
   });
 
   it("leaves net P&L unknown without an ETH price or a token price", () => {
@@ -79,6 +80,7 @@ describe("pnl helpers", () => {
       gasWeiClaims: 0n,
       gasWeiSwaps: 0n,
       receivedWeiSwaps: 0n,
+      apiUsd: 0,
     };
     expect(summarize({ ...base, ethUsd: null }).netUsd).toBeNull();
     expect(summarize({ ...base, ethUsd: 1, tokenHoldingsUsd: [null] }).netUsd).toBeNull();

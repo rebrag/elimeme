@@ -9,6 +9,8 @@ import type {
   RulesView,
   SettingsSeeds,
   SettingsView,
+  SpendRange,
+  SpendView,
   SwapQuoteView,
   SwapRecord,
   SwapRequest,
@@ -79,6 +81,9 @@ export const api = {
     }),
   startSwap: (body: SwapRequest) =>
     request<{ swap: SwapRecord }>("/api/swaps", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
+
+  spend: (range: SpendRange, signal?: AbortSignal) =>
+    request<SpendView>(`/api/spend?range=${range}`, signal ? { signal } : {}),
 
   // The bot process, its settings, and its rules.
   bot: (signal?: AbortSignal) => request<BotOverview>("/api/bot", signal ? { signal } : {}),

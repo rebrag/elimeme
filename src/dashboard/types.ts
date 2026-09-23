@@ -203,7 +203,13 @@ export interface Summary {
   /** ETH that conversions of holdings paid out, and its value at today's price. */
   soldWei: string;
   soldUsd: number | null;
-  /** unclaimed + holdings + sold - gas (claimed fees sit in holdings until sold); null when a needed price was unavailable. */
+  /** API credits booked in the spend ledger, and when the ledger starts (null while empty); nothing earlier is known. */
+  apiUsd: number;
+  apiSince: string | null;
+  /**
+   * unclaimed + holdings + sold - gas - API credits (claimed fees sit in holdings until sold); null when a needed
+   * price was unavailable.
+   */
   netUsd: number | null;
   tokenCount: number;
   failedLaunches: number;
@@ -475,4 +481,143 @@ export interface RulesEdit {
   etag: string;
   defaults: RawRulesDefaults | null;
   rules: (RawRule & { index: number | null })[];
+}
+
+// ---- API credits: every paid call the bot and its scripts make, from STATE_DIR/spend.jsonl ----
+
+export type SpendProvider = "anthropic" | "openai";
+
+/**
+ * What a paid call was for. `naming` names the coin (Claude, once per launch); `image-check` asks Claude whether
+ * the tweet's picture is a meme or shows an animal; the `picture-*` calls draw a logo with the image model: from
+ * the tweet's picture (`remix`), from the coin idea (`fresh`), or a reusable one for a keyword (`keyword`).
+ */
+export type SpendPurpose = "naming" | "image-check" | "picture-remix" | "picture-fresh" | "picture-keyword";
+
+/** The tweet a call was made for; absent for calls outside a launch (image pregeneration, probes). */
+export interface SpendTag {
+  tweetId: string;
+  handle: string;
+  ruleId: string;
+  /** The launch ran as a dry run: the credits were spent, but no coin could come of it. */
+  dryRun: boolean;
+}
+
+/** Billed tokens of one call. `input` is uncached input (text and image); the cache fields are Claude's. */
+export interface SpendTokens {
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** One paid API call, appended to the ledger as it returns (or fails). */
+export interface SpendCall {
+  v: 1;
+  type: "call";
+  at: string;
+  /** Which process made it: "bot", or the script's name ("dry-launch", "name-probe", "pregenerate"). */
+  source: string;
+  provider: SpendProvider;
+  purpose: SpendPurpose;
+  model: string;
+  ok: boolean;
+  error: string | null;
+  ms: number;
+  /** null when the call failed before the API reported usage. */
+  tokens: SpendTokens | null;
+  /**
+   * USD at the list prices of the day. `tokens`: measured tokens times the model's rates. `per-image`: OpenAI
+   * reported no usage, so the per-picture list price. null usd: a failed call (it may still have been billed) or a
+   * model with no price on file.
+   */
+  usd: number | null;
+  basis: "tokens" | "per-image" | null;
+  tag: SpendTag | null;
+}
+
+export type SpendOutcomeKind = "launched" | "skipped" | "failed";
+
+/** How a launch attempt ended, appended once it settles, so each call can be tied to what it bought. */
+export interface SpendOutcome {
+  v: 1;
+  type: "outcome";
+  at: string;
+  tweetId: string;
+  outcome: SpendOutcomeKind;
+  detail: string | null;
+  dryRun: boolean;
+}
+
+export type SpendEntry = SpendCall | SpendOutcome;
+
+export type SpendRange = "24h" | "7d" | "30d" | "all";
+
+/** What happened to the tweet a call was made for; `pending` while its launch is in flight or never reported. */
+export type SpendCallOutcome = SpendOutcomeKind | "pending" | "none";
+
+export interface SpendCallView extends SpendCall {
+  outcome: SpendCallOutcome;
+  outcomeDetail: string | null;
+}
+
+export interface SpendPurposeRow {
+  purpose: SpendPurpose;
+  provider: SpendProvider;
+  calls: number;
+  failed: number;
+  usd: number;
+  tokens: SpendTokens;
+}
+
+/** Spend per account and rule; calls outside a launch are grouped under their source with a null handle. */
+export interface SpendAccountRow {
+  handle: string | null;
+  ruleId: string | null;
+  source: string;
+  /** Tweets that cost something, and how they ended. */
+  tweets: number;
+  launched: number;
+  dryRuns: number;
+  skipped: number;
+  failed: number;
+  usd: number;
+  /** Credits spent on tweets that did not become a live coin: skipped, failed, or dry runs. */
+  wastedUsd: number;
+}
+
+export interface SpendDay {
+  /** Local calendar day, YYYY-MM-DD. */
+  date: string;
+  usd: number;
+  byPurpose: Partial<Record<SpendPurpose, number>>;
+}
+
+export interface SpendView {
+  file: string;
+  /** When the ledger's first entry was written; null while it is empty. Nothing before it is counted. */
+  since: string | null;
+  generatedAt: string;
+  totals: { today: number; last7d: number; last30d: number; all: number };
+  range: SpendRange;
+  /** Everything below covers `range`. */
+  usd: number;
+  calls: number;
+  /** Calls that failed: cost unknown, and not in `usd`, though a provider may have billed some. */
+  failedCalls: number;
+  /** Calls priced at nothing because their model has no price on file. */
+  unpricedCalls: number;
+  liveLaunches: number;
+  /** All credits in the range over the live launches in it: what one real coin cost, waste included. */
+  perLiveLaunch: number | null;
+  wastedUsd: number;
+  byPurpose: SpendPurposeRow[];
+  byAccount: SpendAccountRow[];
+  bySource: { source: string; calls: number; usd: number }[];
+  /** The last 30 days, oldest first, whatever the range. */
+  daily: SpendDay[];
+  /** The newest calls in the range, newest first. */
+  recent: SpendCallView[];
+  /** Ledger lines that could not be parsed and were skipped. */
+  malformed: number;
 }

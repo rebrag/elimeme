@@ -1,5 +1,6 @@
 import type { Summary } from "../../../src/dashboard/types.js";
-import { formatEth, formatUnits, formatUsd } from "../lib/format.js";
+import { formatDate, formatEth, formatUnits, formatUsd } from "../lib/format.js";
+import { formatCredits } from "../lib/spend.js";
 import { Stat } from "./Stat.js";
 
 function tone(value: number | null): "up" | "down" | "neutral" {
@@ -13,6 +14,14 @@ export function SummaryStats({ summary }: { summary: Summary }) {
     summary.numeraires.length > 0
       ? summary.numeraires.map((n) => `${formatUnits(n.balance, n.decimals)} ${n.symbol}`).join(" · ")
       : "no stock tokens held";
+  const gasWei = BigInt(summary.gasWeiLaunches) + BigInt(summary.gasWeiClaims) + BigInt(summary.gasWeiSwaps);
+  const costsUsd = summary.gasUsd === null ? null : summary.gasUsd + summary.apiUsd;
+  const costsTitle =
+    `Gas: ${formatEth(gasWei.toString())} over ${summary.tokenCount} launches, claims and sales. ` +
+    `API credits (Claude, image model): ${formatCredits(summary.apiUsd)}` +
+    (summary.apiSince
+      ? `, counted since ${formatDate(summary.apiSince)}; earlier spend is not on record.`
+      : ", none on record yet.");
 
   return (
     <div className="summary__grid">
@@ -25,8 +34,8 @@ export function SummaryStats({ summary }: { summary: Summary }) {
           summary.netUsd === null
             ? "needs an ETH price and token prices"
             : summary.soldWei !== "0"
-              ? "claimable + holdings + sold - gas"
-              : "claimable + holdings - gas"
+              ? "claimable + holdings + sold - costs"
+              : "claimable + holdings - costs"
         }
       />
       <Stat
@@ -38,10 +47,11 @@ export function SummaryStats({ summary }: { summary: Summary }) {
       <Stat label="Claimed fees" value={formatUsd(summary.claimedUsd)} sub="already collected" />
       <Stat label="Holdings" value={formatUsd(summary.holdingsUsd)} sub={holdingsSub} title={holdingsSub} />
       <Stat
-        label="Gas spent"
-        value={formatUsd(summary.gasUsd)}
-        tone={summary.gasUsd ? "down" : "neutral"}
-        sub={`${formatEth((BigInt(summary.gasWeiLaunches) + BigInt(summary.gasWeiClaims) + BigInt(summary.gasWeiSwaps)).toString())} · ${summary.tokenCount} launches`}
+        label="Costs"
+        value={formatUsd(costsUsd)}
+        tone={costsUsd ? "down" : "neutral"}
+        sub={`gas ${formatUsd(summary.gasUsd)} · API ${formatCredits(summary.apiUsd)}`}
+        title={costsTitle}
       />
       <Stat
         label="ETH balance"

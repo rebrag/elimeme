@@ -8,7 +8,7 @@ import type { ImageBytes, ImageService } from "../brain/images.js";
 import type { LogoFinder } from "../brain/reuse.js";
 import type { ImageMode, ResolvedRule } from "../config/rules.js";
 import { effectiveImageMode } from "../config/settings.js";
-import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
+import type { ImageSource, ReuseMissPolicy, SpendTag } from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
@@ -84,6 +84,8 @@ export class Launcher {
     const mode = effectiveImageMode(rule, settings.imageSource);
     const pair = rule.pair;
     const wallet = this.d.clients.account.address;
+    // Every paid call below is booked against this tweet, so the dashboard can say what each launch cost.
+    const tag: SpendTag = { tweetId: tweet.id, handle: tweet.authorHandle, ruleId: rule.id, dryRun: !settings.live };
 
     // 0. A reply or quote is named together with its parent post; the feed only names the parent, so fetch its text.
     if (tweet.parent && !tweet.parent.text && tweet.parent.mediaUrls.length === 0) {
@@ -104,7 +106,7 @@ export class Launcher {
     const inspection: Promise<ImageCheck> =
       firstImage && (rule.requireMeme || mode === "cached")
         ? picture
-            .then((p) => (p ? this.d.brain.inspectImage(p) : NO_IMAGE))
+            .then((p) => (p ? this.d.brain.inspectImage(p, tag) : NO_IMAGE))
             .catch((err: Error) => {
               log.warn({ err: err.message, image: firstImage }, "image inspection failed");
               return NO_IMAGE;
@@ -120,7 +122,7 @@ export class Launcher {
     // The keyword only themes the cached fallback picture; on generate rules it would steer the idea away from the tweet.
     const hint = mode === "generate" ? undefined : rule.keyword;
     const [idea, token, check, tweetPicture] = await Promise.all([
-      this.d.brain.coinIdea(tweet, pair, hint),
+      this.d.brain.coinIdea(tweet, pair, hint, tag),
       this.d.privy.getAccessToken(),
       inspection,
       picture,
@@ -130,7 +132,7 @@ export class Launcher {
 
     // 3. Pick the image and the ticker in parallel.
     const [image, picked] = await Promise.all([
-      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check),
+      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag),
       pickTicker(this.d.factory, idea.ticker, idea.alternates),
     ]);
     mark("image+ticker");
@@ -237,6 +239,7 @@ export class Launcher {
     tweet: TweetEvent,
     tweetPicture: ImageBytes | undefined,
     check: ImageCheck,
+    tag: SpendTag,
   ): Promise<ImageBytes> {
     const { images, reuse, log } = this.d;
     const warn = (what: string, err: unknown) =>
@@ -251,12 +254,12 @@ export class Launcher {
         const reference =
           tweetPicture ??
           (parentImage && tweet.mediaUrls.length === 0 ? await images.download(parentImage) : undefined);
-        if (reference) return await images.remix(idea.imagePrompt, rule.pair.name, reference, tweet.id, timeout);
+        if (reference) return await images.remix(idea.imagePrompt, rule.pair.name, reference, tweet.id, timeout, tag);
       } catch (err) {
         warn("image remix failed", err);
       }
       try {
-        return await images.generateFresh(idea.imagePrompt, rule.pair.name, tweet.id, timeout);
+        return await images.generateFresh(idea.imagePrompt, rule.pair.name, tweet.id, timeout, tag);
       } catch (err) {
         warn("image generation failed", err);
       }
@@ -277,7 +280,7 @@ export class Launcher {
       const live = await images.cached(idea.keyword);
       if (live) return live;
       try {
-        return await images.generate(idea.keyword, rule.pair.name, settings.liveImageTimeoutMs);
+        return await images.generate(idea.keyword, rule.pair.name, settings.liveImageTimeoutMs, tag);
       } catch (err) {
         warn(`live image generation for "${idea.keyword}" failed`, err);
       }

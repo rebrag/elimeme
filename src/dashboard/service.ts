@@ -26,7 +26,13 @@ export interface PortfolioDeps {
   tweets: ParentFetcher;
   /** Every launch this wallet sent, read off the chain; the `ChainLaunchScanner` in production. */
   chainLaunches: ChainLaunchSource;
+  /** API credits on record; the `SpendReader` over the ledger in production. */
+  spend: SpendTotalSource;
   log: Logger;
+}
+
+export interface SpendTotalSource {
+  total(): Promise<{ usd: number; since: string | null }>;
 }
 
 export interface ChainLaunchSource {
@@ -516,7 +522,11 @@ export class PortfolioService {
     // chain that the bot never logged.
     const withTx = [...launches.filter((l) => !l.dryRun && l.txHash), ...live.filter((l) => l.origin === "chain")];
 
-    const [ethUsd, ethBalanceWei, launchGas, sources] = await Promise.all([
+    const [api, ethUsd, ethBalanceWei, launchGas, sources] = await Promise.all([
+      this.d.spend.total().catch((err: Error) => {
+        this.d.log.warn({ err: err.message }, "spend ledger unreadable; API credits left out of the summary");
+        return { usd: 0, since: null };
+      }),
       this.d.prices.get(),
       this.d.publicClient.getBalance({ address: this.d.wallet }),
       mapLimit(withTx, CONCURRENCY, (l) => this.gasWei(l.txHash)),
@@ -596,6 +606,7 @@ export class PortfolioService {
       gasWeiClaims,
       gasWeiSwaps,
       receivedWeiSwaps,
+      apiUsd: api.usd,
     });
 
     return {
@@ -614,6 +625,8 @@ export class PortfolioService {
         gasUsd: totals.gasUsd,
         soldWei: receivedWeiSwaps.toString(),
         soldUsd: totals.soldUsd,
+        apiUsd: api.usd,
+        apiSince: api.since,
         netUsd: totals.netUsd,
         tokenCount: tokens.length,
         failedLaunches: launches.filter((l) => !l.dryRun && l.error).length,

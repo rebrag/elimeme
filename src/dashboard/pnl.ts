@@ -92,6 +92,8 @@ export interface SummaryInputs {
   gasWeiSwaps: bigint;
   /** ETH that sales of holdings paid out; it left "holdings" and lives in the ETH balance now. */
   receivedWeiSwaps: bigint;
+  /** API credits (Claude, the image model) booked in the spend ledger, in USD. */
+  apiUsd: number;
 }
 
 export interface SummaryTotals {
@@ -105,8 +107,8 @@ export interface SummaryTotals {
 
 /**
  * Net P&L = fees still claimable + current value of what the wallet holds from launches + ETH that sales of
- * those holdings paid out - gas paid. Claimed fees are not added on top: once claimed they sit in the wallet
- * and are counted as holdings until they are sold, and as sale proceeds after.
+ * those holdings paid out - gas paid - API credits spent. Claimed fees are not added on top: once claimed they
+ * sit in the wallet and are counted as holdings until they are sold, and as sale proceeds after.
  */
 export function summarize(input: SummaryInputs): SummaryTotals {
   const ethBalanceUsd = weiToUsd(input.ethBalanceWei, input.ethUsd);
@@ -116,7 +118,7 @@ export function summarize(input: SummaryInputs): SummaryTotals {
   const netUsd =
     holdingsUsd === null || gasUsd === null || soldUsd === null
       ? null
-      : input.unclaimedUsd + holdingsUsd + soldUsd - gasUsd;
+      : input.unclaimedUsd + holdingsUsd + soldUsd - gasUsd - input.apiUsd;
   return { ethBalanceUsd, holdingsUsd, gasUsd, soldUsd, netUsd };
 }
 

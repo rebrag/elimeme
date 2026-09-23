@@ -165,13 +165,13 @@ A hold in force shows in the top bar and in the log of whichever process hit it.
 
 ## Dashboard
 
-A local web page for the hot wallet: balance, creator-fee income, gas spent, net P&L, one card per launched token, and a Claim button that collects the token's creator fees.
+A local web page for the hot wallet: balance, creator-fee income, gas and API credits spent, net P&L, one card per launched token, and a Claim button that collects the token's creator fees.
 
 Claims pay out in the launched coin plus its stock token, neither of which pays for the next launch.
 The "Convert to ETH" button lists everything the wallet holds from launches and claims with a live quote each, and sells any of them (or all of them) for ETH, the coin that funds launches.
 Quotes and calldata come from long.xyz's own router (`POST /swap-quote/best`, which picks the best of Relay, Rialto and 0x), the same path the app's Sell button uses, at 1% slippage.
 Routers sometimes quote more than a thin Doppler pool really pays and then reject their own swap ("Return amount is not enough"); the dashboard simulates before sending and, on that revert, re-quotes at 2%, 3% and finally 5% slippage before giving up, recording the tolerance the sale went through with.
-The dashboard sends the approval and the swap from the hot wallet one after another, waits for each receipt, records the gas under "Gas spent", and lists every sale with the ETH it actually received under "Conversions to ETH".
+The dashboard sends the approval and the swap from the hot wallet one after another, waits for each receipt, records the gas under "Costs", and lists every sale with the ETH it actually received under "Conversions to ETH".
 Only tokens from the bot's own launches (coins and their pairs) can be sold this way.
 
 ```bash
@@ -186,7 +186,7 @@ It only reads the bot's `state.json`; its own data (claim history, cached gas re
 
 ### The bot, from the dashboard
 
-The dashboard fits the screen without scrolling the page: a top bar (wallet, refresh, Convert to ETH, and the info and gear buttons that open How a coin is made and Settings), three panels that scroll on their own (Bot, Summary, Launches), and a bottom bar that switches to the Rules editor, the Log, or the History of conversions and claims.
+The dashboard fits the screen without scrolling the page: a top bar (wallet, refresh, Convert to ETH, and the info and gear buttons that open How a coin is made and Settings), three panels that scroll on their own (Bot, Summary, Launches), and a bottom bar that switches to the Rules editor, the Log, Credits, or the History of conversions and claims.
 On a phone the bottom bar picks one panel at a time.
 The Bot panel shows whether a bot is running on this state directory, which build it runs (commit, branch, worktree directory, a star for uncommitted changes) next to the dashboard's own, its mode, the feed connection, in-flight launches, the settings revision and rules file it has applied, its startup checks and its last error.
 Every bot on the machine appears, whichever checkout it was started from, because each one writes a heartbeat to `~/.elimeme/instances/<pid>.json` once a second (`ELIMEME_HOME` moves the directory).
@@ -199,6 +199,13 @@ A machine-wide lock under the same home, `locks/wallet-<address>.lock`, is held 
 - Rules (in the bottom bar) edits the wallet's rules rule by rule (or as raw YAML) and validates the result with the bot's own loader before writing; a stale copy is refused with a reload. Comments, blank lines and one-line rules survive. The order in the table is the priority. A rule whose account the running bot could not get onto the j7tracker feed is marked "not on j7tracker" with the server's reason; one whose account is on the feed but has not posted since the bot started carries a "not seen in feed" chip; hover it for what to do. The header names the wallet the rules belong to; hover it for the file.
 - Log (in the bottom bar) tails `bot.log`; How a coin is made (the info button) explains the pipeline with the numbers in force.
 - Every setting or rule field that spends API credits carries an "Anthropic credits" or "OpenAI credits" chip with the price of what it triggers, and the Settings dialog totals an estimated cost per launch (and per day at the caps) for the values in the form, before they are saved. Only two things cost credits: Claude's naming call on every launch (plus a vision call on meme-only rules and cached-mode tweets with a picture) and the image model whenever a picture is generated. gmgn.ai, long.xyz, IPFS and the RPC are free; gas is ETH. The figures come from the list prices and token assumptions in `src/config/pricing.ts`, dated in the UI; update that file when prices or models change. `npm run status` and the bot's startup log print the same estimate.
+- Credits (in the bottom bar) shows what was actually spent, not an estimate.
+  Every Claude and image-model call the bot makes is appended to `STATE_DIR/spend.jsonl` as it returns: what it was for (coin naming, the meme or animal check, a picture), the model, the billed tokens (cache reads and writes included), the cost at list prices, and the tweet, account and rule it was made for; when a launch settles, a line records whether it launched, was skipped or failed.
+  The view totals today, 7 and 30 days and everything on record, charts the last 30 days by purpose, splits a chosen range by purpose and by account, and lists the recent calls with how each tweet ended.
+  "Per live coin" is all credits in the range over the live launches in it; "Not launched" is what went on tweets that were skipped, failed or only dry-run.
+  A call that errors or times out is listed but left out of the totals, since the API reports no usage for it.
+  `dry-launch`, `name-probe` and `pregenerate` book their calls in the same ledger under their own name.
+  Nothing before the ledger existed is known; the Claude Console's Usage and Cost pages have the full history and are the final word on the bill.
 
 `npm run status` prints the same mode, image policy and build on the command line.
 
@@ -212,10 +219,10 @@ Two worktrees can still draw the same offset (1 in 199); set `DASHBOARD_PORT` in
 
 What the tiles mean:
 
-- Net P&L: claimable fees + current value of tokens held from launches - gas paid for launches and claims. Claimed fees are not added again because they already sit in the wallet as holdings. Blank until an ETH price and the token prices are known.
+- Net P&L: claimable fees + current value of tokens held from launches + ETH that sales paid out - costs. Claimed fees are not added again because they already sit in the wallet as holdings. Blank until an ETH price and the token prices are known.
 - Claimable and claimed fees: the creator share of swap fees, per long.xyz's fee index, in USD.
 - Holdings: launched tokens and paired stock tokens sitting in the wallet (fees are paid out in both), priced from long.xyz pool data.
-- Gas spent: from the transaction receipts, converted with a CoinGecko ETH price that is cached for five minutes.
+- Costs: gas from the transaction receipts, converted with a CoinGecko ETH price that is cached for five minutes, plus the API credits in the spend ledger (hover the tile for the split and the date the ledger starts).
 
 Each token card shows the ticker, logo, name and pair, the market snapshot from long.xyz, links to the trigger tweet, the long.xyz token page and the launch transaction, and the fee balances.
 Hovering the tweet link previews the post itself (author, text, first picture); the server fetches each trigger tweet once through X's public embed endpoint and keeps it in `dashboard.json`.
@@ -233,7 +240,7 @@ src/rules      rule matcher
 src/brain      Claude naming and animal check, gpt-image-1 images, gmgn logo reuse
 src/long       long.xyz API, Privy session, factory reads, launch orchestrator, chain
 src/guard      cooldowns, optional global caps
-src/store      persisted state (seen tweets, launches, cooldowns)
+src/store      persisted state (seen tweets, launches, cooldowns) and the API-credit ledger
 src/runtime    what a running bot publishes and obeys: instance registry, heartbeat, control file, wallet lock, file watcher
 src/dashboard  local dashboard API: portfolio aggregation, P&L math, fee claims, swaps, bot control, rules editing, its own store
 web            React dashboard (Vite); built into web/dist and served by the dashboard API

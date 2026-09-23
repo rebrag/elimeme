@@ -16,6 +16,10 @@
   --down-dim: rgba(255, 107, 122, 0.14);
   --warn: #f5b942;
   --warn-dim: rgba(245, 185, 66, 0.14);
+  /* Chart series, validated as a set on the dark surface (CVD and normal-vision separation, 3:1 contrast). */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
   --radius: 8px;
   --radius-sm: 6px;
   --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -272,7 +276,7 @@ body {
   outline-offset: -2px;
 }
 
-/* Six items must share a phone's width: icon over label, every button the same share of the bar. */
+/* Seven items must share a phone's width: icon over label, every button the same share of the bar. */
 @media (max-width: 640px) {
   .bottomnav__btn {
     flex: 1 1 0;
@@ -2661,4 +2665,249 @@ body {
 
 .claimall__note {
   font-size: 12px;
+}
+
+/* Credits: where the API credits go */
+
+.credits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 150ms ease;
+}
+
+.credits--loading {
+  opacity: 0.6;
+}
+
+.credits__tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@container (max-width: 560px) {
+  .credits__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.credits__heading {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.credits__note {
+  font-weight: 400;
+  font-size: 11.5px;
+}
+
+.credits__none {
+  padding: 4px 2px;
+}
+
+.credits__foot {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0 2px 4px;
+  overflow-wrap: anywhere;
+}
+
+.credits .table th.num,
+.credits .table td.num {
+  text-align: right;
+}
+
+.credits__share {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 88px;
+}
+
+.credits__sharebar {
+  display: block;
+  height: 6px;
+  max-width: 48px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.spendchart {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spendchart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.spendchart__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.spendchart__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.spendchart__frame {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 140px auto;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.spendchart__yaxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  /* Labels centre on their gridline: half a line above the top one, half below the baseline. */
+  margin: -7px 0;
+}
+
+.spendchart__plot {
+  position: relative;
+  min-width: 0;
+}
+
+.spendchart__grid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.spendchart__grid span {
+  border-top: 1px solid var(--border);
+}
+
+.spendchart__grid span:last-child {
+  border-top-color: var(--border-strong);
+}
+
+.spendchart__bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.spendchart__day {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  cursor: default;
+}
+
+.spendchart__day--on {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.spendchart__day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.spendchart__stack {
+  width: 100%;
+  max-width: 18px;
+  min-height: 2px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+
+.spendchart__stack > span {
+  flex-basis: 0;
+  min-height: 1px;
+}
+
+.spendchart__xaxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.spendchart__tip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 6px 8px;
+  margin-left: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 11.5px;
+  pointer-events: none;
+}
+
+.spendchart__tip--left {
+  margin-left: -12px;
+  transform: translateX(-100%);
+}
+
+.spendchart__tiptotal {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.spendchart__tiprow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.spendchart__tiprow .mono {
+  margin-left: auto;
+  color: var(--text);
+}
+
+.credits__err {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }

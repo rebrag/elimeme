@@ -68,7 +68,7 @@ function acquireLock(stateDir: string): () => void {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main(): Promise<void> {
-  const app: App = await buildApp({ liveGranted: false });
+  const app: App = await buildApp({ liveGranted: false, spendSource: "bot" });
   const { log, env } = app;
   const releaseLock = acquireLock(env.STATE_DIR);
   process.on("exit", releaseLock);
@@ -378,6 +378,7 @@ async function main(): Promise<void> {
       status.tweetOutcome(tweet.id, "launched", {
         detail: `${result.name} (${result.ticker})${result.dryRun ? " (dry run)" : ""}`,
       });
+      app.spend.outcome(tweet.id, "launched", `${result.name} ($${result.ticker})`, result.dryRun);
       app.store.recordLaunch({
         tweetId: tweet.id,
         tweetUrl: tweet.url,
@@ -401,6 +402,7 @@ async function main(): Promise<void> {
     } catch (err) {
       if (err instanceof LaunchSkipped) {
         status.tweetOutcome(tweet.id, "skipped", { detail: err.reason });
+        app.spend.outcome(tweet.id, "skipped", err.reason, mode !== "live");
         log.info({ id: tweet.id, handle: tweet.authorHandle, rule: rule.id }, `skipped: ${err.reason}`);
         return;
       }
@@ -408,6 +410,7 @@ async function main(): Promise<void> {
       const message = (err as Error).message;
       status.failed(message);
       status.tweetOutcome(tweet.id, "failed", { detail: message });
+      app.spend.outcome(tweet.id, "failed", message, mode !== "live");
       log.error({ err: message, id: tweet.id, rule: rule.id }, "launch failed");
       app.store.recordLaunch({
         tweetId: tweet.id,
@@ -457,6 +460,7 @@ async function main(): Promise<void> {
     while (status.inFlight > 0 && Date.now() < deadline) await sleep(250);
     if (status.inFlight > 0) log.warn({ inFlight: status.inFlight }, "in-flight launches did not finish in time");
     await app.store.flush();
+    await app.spend.flush();
     await revokeLive();
     await heartbeat.stop();
     process.exit(0);

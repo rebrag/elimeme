@@ -27,7 +27,9 @@ import { TokenImageProxy } from "./images.js";
 import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
 import { PortfolioService } from "./service.js";
+import { SpendReader } from "./spend.js";
 import { DashboardStore } from "./store.js";
+import { spendFile } from "../store/spend.js";
 import { SwapService } from "./swaps.js";
 import { TxQueue } from "./txqueue.js";
 
@@ -53,6 +55,7 @@ async function main(): Promise<void> {
     pairs,
     log: log.child({ mod: "chain-launches" }),
   });
+  const spend = new SpendReader(spendFile(resolve(env.STATE_DIR)));
   const portfolio = new PortfolioService({
     publicClient: clients.publicClient,
     wallet,
@@ -63,6 +66,7 @@ async function main(): Promise<void> {
     pairs,
     tweets: new SyndicationParentFetcher(log),
     chainLaunches,
+    spend,
     log,
   });
   const queue = new TxQueue();
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
     swaps,
     bots,
     images,
+    spend,
     settings: {
       stateDir: resolve(env.STATE_DIR),
       seeds: seedsFromEnv(env),

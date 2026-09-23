@@ -23,6 +23,7 @@ import { Brain } from "./brain/claude.js";
 import { ImageService } from "./brain/images.js";
 import { GmgnLogoFinder, GMGN_SEARCH_URL } from "./brain/reuse.js";
 import { SyndicationParentFetcher } from "./feed/parent.js";
+import { SpendLedger, spendFile } from "./store/spend.js";
 import { StateStore } from "./store/state.js";
 import { Guard } from "./guard/limits.js";
 import { KNOWN_ASSET_ADDRESS, LAUNCH_FACTORY_ADDRESS, LONG_API_URL } from "./long/constants.js";
@@ -60,6 +61,8 @@ export interface App {
   images: ImageService;
   reuse: GmgnLogoFinder;
   store: StateStore;
+  /** Books every paid API call (Claude, the image model) and how each launch ended, in STATE_DIR/spend.jsonl. */
+  spend: SpendLedger;
   guard: Guard;
   launcher: Launcher;
   log: typeof logger;
@@ -68,6 +71,8 @@ export interface App {
 export interface BuildOptions {
   /** Initial grant; defaults to LIVE from the environment (what scripts expect). */
   liveGranted?: boolean;
+  /** Who the spend ledger credits this process's calls to: "bot", or the script's name. */
+  spendSource?: string;
 }
 
 export async function buildApp(opts: BuildOptions = {}): Promise<App> {
@@ -97,8 +102,16 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
   const privy = new PrivySession(clients.account, env.CACHE_DIR, log);
   await privy.loadCache();
   const factory = new LaunchFactory(clients.publicClient);
-  const brain = new Brain(env.ANTHROPIC_API_KEY, () => settings.current.claudeModel);
-  const images = new ImageService(env.CACHE_DIR, log, env.OPENAI_API_KEY, () => settings.current.imageModel);
+  const spend = new SpendLedger(spendFile(env.STATE_DIR), opts.spendSource ?? "script", log);
+  const brain = new Brain(env.ANTHROPIC_API_KEY, () => settings.current.claudeModel, spend);
+  const images = new ImageService(
+    env.CACHE_DIR,
+    log,
+    env.OPENAI_API_KEY,
+    () => settings.current.imageModel,
+    fetch,
+    spend,
+  );
   const reuse = new GmgnLogoFinder(
     env.CACHE_DIR,
     log,
@@ -143,6 +156,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
     images,
     reuse,
     store,
+    spend,
     guard,
     launcher: undefined as unknown as Launcher,
     log,

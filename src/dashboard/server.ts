@@ -19,6 +19,7 @@ import { ClaimError, type ClaimService } from "./claims.js";
 import { ImageError, type TokenImageProxy } from "./images.js";
 import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
+import { isSpendRange, SPEND_RANGES, type SpendReader } from "./spend.js";
 import { SwapError, type SwapService } from "./swaps.js";
 import type { ApiError, HealthView, RulesEdit, RulesView, SettingsSeeds, SettingsView, SwapRequest } from "./types.js";
 
@@ -48,6 +49,8 @@ export interface ServerDeps {
   swaps: SwapService;
   bots: BotService;
   images: TokenImageProxy;
+  /** The API-credit ledger the bot and its scripts write in this state directory. */
+  spend: Pick<SpendReader, "view">;
   settings: SettingsDeps;
   rules: RulesDeps;
   /** Also accepts a refresh of the long.xyz fee index; used by the Claim flow's manual refresh. */
@@ -195,6 +198,16 @@ export function createDashboardApp(d: ServerDeps): Hono {
     const swap = await d.swaps.get(c.req.param("id"));
     if (!swap) return c.json<ApiError>({ error: "Unknown swap", code: "unknown_swap" }, 404);
     return c.json(swap);
+  });
+
+  // ---- API credits ----
+
+  app.get("/api/spend", async (c) => {
+    const range = c.req.query("range") ?? "7d";
+    if (!isSpendRange(range)) {
+      return c.json<ApiError>({ error: `range must be one of ${SPEND_RANGES.join(", ")}`, code: "invalid_range" }, 400);
+    }
+    return c.json(await d.spend.view(range));
   });
 
   // ---- the bot process ----

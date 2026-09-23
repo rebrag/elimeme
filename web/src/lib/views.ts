@@ -2,9 +2,9 @@
 export const QUADRANTS = ["bot", "summary", "launches"] as const;
 export type Quadrant = (typeof QUADRANTS)[number];
 
-/** What the bottom bar can show: the overview grid, one of its panels, or one of the three full-screen views. */
-export type View = "overview" | Quadrant | "rules" | "log" | "history";
-export const VIEWS: readonly View[] = ["overview", ...QUADRANTS, "rules", "log", "history"];
+/** What the bottom bar can show: the overview grid, one of its panels, or one of the full-screen views. */
+export type View = "overview" | Quadrant | "rules" | "log" | "credits" | "history";
+export const VIEWS: readonly View[] = ["overview", ...QUADRANTS, "rules", "log", "credits", "history"];
 
 /** Keep in sync with the `@media (min-width: 1024px)` rule for `.quad` in styles.css. */
 export const DESKTOP_QUERY = "(min-width: 1024px)";

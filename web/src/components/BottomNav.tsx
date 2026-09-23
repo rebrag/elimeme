@@ -1,6 +1,6 @@
 import type { ComponentType, SVGProps } from "react";
 import type { View } from "../lib/views.js";
-import { BotIcon, GridIcon, HistoryIcon, LaunchIcon, LogIcon, RulesIcon, StatsIcon } from "./Icons.js";
+import { BotIcon, GridIcon, HistoryIcon, LaunchIcon, LogIcon, ReceiptIcon, RulesIcon, StatsIcon } from "./Icons.js";
 
 interface Item {
   view: View;
@@ -18,6 +18,7 @@ const ITEMS: readonly Item[] = [
   { view: "launches", label: "Launches", icon: LaunchIcon, desktop: false, mobile: true },
   { view: "rules", label: "Rules", icon: RulesIcon, desktop: true, mobile: true },
   { view: "log", label: "Log", icon: LogIcon, desktop: true, mobile: true },
+  { view: "credits", label: "Credits", icon: ReceiptIcon, desktop: true, mobile: true },
   { view: "history", label: "History", icon: HistoryIcon, desktop: true, mobile: true },
 ];
 
