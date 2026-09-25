@@ -94,10 +94,13 @@ describe("PortfolioService", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function harness(spendTotal: { usd: number; since: string | null } = { usd: 0, since: null }) {
+  async function harness(
+    spendTotal: { usd: number; since: string | null } = { usd: 0, since: null },
+    botLaunch: Record<string, unknown> = {},
+  ) {
     const state = new StateStore(dir);
     await state.load();
-    state.recordLaunch(launch({}));
+    state.recordLaunch(launch(botLaunch));
     state.recordLaunch(
       launch({
         tweetId: "9",
@@ -216,6 +219,45 @@ describe("PortfolioService", () => {
     // Claims, fee refreshes and the logo proxy accept it like any bot launch.
     expect((await h.service.findLaunch(OTHER.toLowerCase()))?.origin).toBe("chain");
     expect((await h.service.knownAssets()).get(OTHER.toLowerCase())).toMatchObject({ symbol: "ALIEN", kind: "token" });
+  });
+
+  it("shows how a bot launch got its picture and links the coin whose logo it borrowed", async () => {
+    const image = {
+      mode: "reuse",
+      source: "reused",
+      reuse: {
+        queries: ["ria", "ria26"],
+        borrowed: {
+          chain: "bsc",
+          address: "0x1111111111111111111111111111111111111111",
+          name: "Ria",
+          symbol: "RIA",
+          tier: "ticker",
+          ticker: "RIA",
+          athMarketCapUsd: 90_000,
+          holders: 40,
+          logoUrl: "https://gmgn.ai/external-res/ria_v2.webp",
+        },
+      },
+    };
+    const h = await harness(undefined, { image });
+    h.chain.push(chainLaunch({}));
+    const { portfolio } = await h.settled();
+    const ria = portfolio.tokens.find((t) => t.ticker === "RIA")!;
+    expect(ria.launch.image).toEqual(image);
+    expect(ria.links.logoSource).toBe("https://gmgn.ai/bsc/token/0x1111111111111111111111111111111111111111");
+    const alien = portfolio.tokens.find((t) => t.ticker === "ALIEN")!;
+    expect(alien.launch.image).toBeNull();
+    expect(alien.links.logoSource).toBeNull();
+  });
+
+  it("has no logo link for a reuse miss or a backfilled record without the coin's address", async () => {
+    const miss = await harness(undefined, {
+      image: { mode: "reuse", source: "cached", reuse: { queries: ["ria"], borrowed: null } },
+    });
+    const { portfolio } = await miss.settled();
+    expect(portfolio.tokens[0]?.launch.image?.source).toBe("cached");
+    expect(portfolio.tokens[0]?.links.logoSource).toBeNull();
   });
 
   it("shows a chain-found launch without a tweet when its metadata links no post, and rescans on Refresh", async () => {

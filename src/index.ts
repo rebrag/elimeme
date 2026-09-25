@@ -394,6 +394,7 @@ async function main(): Promise<void> {
         finishedAt: finishedAt.toISOString(),
         elapsedMs: finishedAt.getTime() - startedAt.getTime(),
         error: null,
+        image: result.image,
       });
       log.info(
         { timings: result.timings, feedLagMs: startedAt.getTime() - tweet.receivedAt.getTime() },

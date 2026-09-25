@@ -508,9 +508,9 @@ body {
   transform: scaleY(-1);
 }
 
-/* Tweet preview: a card, and the hover popover that carries it */
+/* Hover cards: the floating popover shell, used by the tweet preview and the launch picture details */
 
-.tweet-tip {
+.hover-card {
   position: fixed;
   top: 0;
   left: 0;
@@ -525,12 +525,12 @@ body {
 }
 
 /* Placed (and so sized) by the component; until then it stays invisible where it was measured. */
-.tweet-tip[data-place] {
+.hover-card[data-place] {
   visibility: visible;
   animation: tip-in 120ms ease 110ms both;
 }
 
-.tweet-tip[data-place="below"] {
+.hover-card[data-place="below"] {
   animation-name: tip-in-down;
 }
 
@@ -930,7 +930,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .lightbox__figure,
-  .tweet-tip {
+  .hover-card {
     animation: none;
   }
 
@@ -1060,6 +1060,113 @@ body {
   color: var(--warn);
   background: var(--warn-dim);
   border-color: transparent;
+}
+
+/* Launch picture details, in a hover card */
+
+.image-tip {
+  width: min(300px, calc(100vw - 16px));
+}
+
+.image-tip__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.image-tip__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.image-tip__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.image-tip__mode,
+.image-tip__note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.image-tip__mode-name {
+  color: var(--text);
+}
+
+.image-tip__section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.image-tip__label {
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.image-tip__queries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.image-tip__query {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.image-tip__coin {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.image-tip__symbol {
+  font-weight: 700;
+  flex: none;
+}
+
+.image-tip__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.image-tip__chain {
+  margin-left: auto;
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.image-tip__facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.image-tip__facts dt {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.image-tip__facts dd {
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .stats-row {
@@ -1312,6 +1419,36 @@ body {
   color: var(--warn);
   background: var(--warn-dim);
   border-color: transparent;
+}
+
+/* Where a launch's picture came from: a link to the borrowed gmgn.ai coin, else a button that only opens details. */
+.chip--image {
+  font-family: inherit;
+  line-height: inherit;
+  cursor: help;
+}
+
+.chip--image.chip--link {
+  cursor: pointer;
+}
+
+.chip--image:hover,
+.chip--image[aria-describedby] {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.chip--image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A reuse launch whose gmgn.ai search found nothing usable. */
+.chip--image-miss,
+.chip--image-miss:hover,
+.chip--image-miss[aria-describedby] {
+  color: var(--warn);
 }
 
 .issues {

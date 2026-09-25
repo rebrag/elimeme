@@ -61,6 +61,12 @@ export function formatUnits(
   return numFull.format(num);
 }
 
+/** A whole-number count such as holders, compact from a thousand up ("56.42K"). */
+export function formatCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return NA;
+  return value >= 1000 ? numCompact.format(value) : String(Math.round(value));
+}
+
 /** `fine` keeps six decimals: a sale of a few dollars of holdings is a few thousandths of an ETH. */
 export function formatEth(wei: string | null | undefined, opts: { fine?: boolean } = {}): string {
   const text = formatUnits(wei, 18, opts);

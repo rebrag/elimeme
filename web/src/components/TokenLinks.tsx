@@ -1,5 +1,6 @@
 import type { TokenView } from "../../../src/dashboard/types.js";
 import { ChainIcon, LongIcon, XIcon } from "./Icons.js";
+import { LaunchImageChip } from "./LaunchImageChip.js";
 import { TweetTooltip } from "./TweetTooltip.js";
 
 interface Props {
@@ -7,10 +8,15 @@ interface Props {
   links: TokenView["links"];
   /** Content of the trigger tweet for the hover preview; null shows an "unavailable" note instead. */
   tweet: TokenView["tweet"];
+  /** How the launch got its picture; null (found on chain, or recorded before this was kept) shows no chip. */
+  image: TokenView["launch"]["image"];
 }
 
-/** Outbound links for a token: the tweet that triggered it (with a hover preview), its long.xyz page, and the launch transaction. */
-export function TokenLinks({ links, tweet }: Props) {
+/**
+ * Outbound links for a token: the tweet that triggered it (with a hover preview), its long.xyz page, the launch
+ * transaction, and where its picture came from (linking the gmgn.ai coin a reused logo was copied from).
+ */
+export function TokenLinks({ links, tweet, image }: Props) {
   const tweetUrl = links.tweet;
   return (
     <div className="token-links" role="group" aria-label="Links">
@@ -41,6 +47,7 @@ export function TokenLinks({ links, tweet }: Props) {
       >
         <ChainIcon /> Explorer
       </a>
+      {image && <LaunchImageChip image={image} href={links.logoSource} />}
       {links.x && (
         <a
           className="chip chip--link"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeTicker, pickTicker, tickerCandidates, type TickerReader } from "../src/long/factory.js";
+import { freeTickers, normalizeTicker, tickerCandidates, type TickerReader } from "../src/long/factory.js";
 
 describe("normalizeTicker", () => {
   it("upper-cases and strips non-letters", () => {
@@ -18,16 +18,20 @@ describe("tickerCandidates", () => {
   });
 });
 
-describe("pickTicker", () => {
+describe("freeTickers", () => {
   const reader = (taken: string[]): TickerReader => ({
     availability: (tickers) => Promise.resolve(new Map(tickers.map((t) => [t, !taken.includes(t)]))),
   });
-  it("takes the first available candidate", async () => {
-    const r = await pickTicker(reader(["PINK", "TRUCK"]), "PINK", ["TRUCK", "CYBER", "ROSE"]);
-    expect(r.ticker).toBe("CYBER");
+  it("lists every candidate and the free ones in preference order", async () => {
+    const r = await freeTickers(reader(["PINK", "TRUCK", "PINKXX"]), "PINK", ["TRUCK", "CYBER", "ROSE"]);
+    expect(r.candidates).toEqual(tickerCandidates("PINK", ["TRUCK", "CYBER", "ROSE"]));
+    expect(r.free).toEqual(["CYBER", "ROSE", "PINKX", "PINKXXX", "PINKIO", "PINKAI", "PINKCOIN"]);
   });
   it("throws when everything is taken", async () => {
     const all = tickerCandidates("PINK", ["A", "B", "C"]);
-    await expect(pickTicker(reader(all), "PINK", ["A", "B", "C"])).rejects.toThrow(/all ticker candidates/);
+    await expect(freeTickers(reader(all), "PINK", ["A", "B", "C"])).rejects.toThrow(/all ticker candidates/);
+  });
+  it("throws when nothing is a valid ticker", async () => {
+    await expect(freeTickers(reader([]), "123", ["4"])).rejects.toThrow(/no valid ticker candidates/);
   });
 });

@@ -66,9 +66,10 @@ export function HowItWorks({ settings, rules, here }: Props) {
         The rule's keyword is a naming hint except in generate mode.
       </li>
       <li>
-        <b>Ticker on chain.</b> The first free ticker wins, checked in one multicall: the primary, then the alternates,
-        then the primary with X, XX, XXX, IO, AI or COIN appended, 1 to 15 letters. Tickers stay reserved for 24 hours
-        after a launch.
+        <b>Ticker on chain.</b> One multicall checks every candidate: the primary, then the alternates, then the primary
+        with X, XX, XXX, IO, AI or COIN appended, 1 to 15 letters. The first free one wins, except on a reuse launch,
+        where the free candidate whose proven coin lends the logo is taken instead so the picture and the ticker agree.
+        Tickers stay reserved for 24 hours after a launch.
       </li>
       <li>
         <b>Pair.</b> The rule names the Robinhood stock token the coin trades against
@@ -90,9 +91,9 @@ export function HowItWorks({ settings, rules, here }: Props) {
           <>
             {" "}
             The gmgn.ai search looks up the ticker's word, the name run together and the alternates; a coin whose name
-            matches ranks first, then symbol or name matches, the highest all-time-high market cap winning, and it must
-            have reached ${s.reuseMinAthMcap.toLocaleString()} to count. Search and download share{" "}
-            {s.reuseImageTimeoutMs.toLocaleString()} ms. When {missCopy}.
+            matches ranks first, then a coin whose symbol is a free ticker candidate (the launch then uses that ticker),
+            the highest all-time-high market cap winning, and it must have reached ${s.reuseMinAthMcap.toLocaleString()}{" "}
+            to count. Search and download share {s.reuseImageTimeoutMs.toLocaleString()} ms. When {missCopy}.
           </>
         )}
         {(override ? s.imageSource === "generate" : modes.generate > 0) && (

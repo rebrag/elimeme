@@ -3,17 +3,15 @@ import { join } from "node:path";
 import OpenAI, { toFile } from "openai";
 import { imageCallCost, type ImageTokens } from "../config/pricing.js";
 import { live, type Live } from "../config/settings.js";
-import type { SpendPurpose, SpendTag } from "../dashboard/types.js";
+import type { PictureSource, SpendPurpose, SpendTag } from "../dashboard/types.js";
 import type { Logger } from "../logger.js";
 import { NO_SPEND, type SpendSink } from "../store/spend.js";
-
-export type ImageSource = "tweet" | "generated" | "remixed" | "cached" | "fallback" | "reused";
 
 export interface ImageBytes {
   bytes: Uint8Array;
   mime: string;
   filename: string;
-  source: ImageSource;
+  source: PictureSource;
 }
 
 export function slug(s: string): string {

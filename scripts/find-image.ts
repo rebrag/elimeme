@@ -8,7 +8,8 @@
 import { join } from "node:path";
 import { loadEnv } from "../src/config/env.js";
 import { extensionFor, saveImage, slug } from "../src/brain/images.js";
-import { GmgnLogoFinder, rankCandidates, rejectReason, type NameLike } from "../src/brain/reuse.js";
+import { GmgnLogoFinder, rankCandidates, rejectReason, type MatchTarget, type NameLike } from "../src/brain/reuse.js";
+import { tickerCandidates } from "../src/long/factory.js";
 import { logger } from "../src/logger.js";
 
 function arg(name: string): string | undefined {
@@ -46,11 +47,13 @@ async function main(): Promise<void> {
     .map((a) => a.trim())
     .filter((a) => a.length > 0);
   const idea: NameLike = { name, ticker, alternates };
+  // No chain access here, so every candidate counts as free; a launch would drop the taken ones first.
+  const target: MatchTarget = { name, tickers: tickerCandidates(ticker, alternates) };
   const finder = new GmgnLogoFinder(env.CACHE_DIR, logger, minAth, env.REUSE_IMAGE_TIMEOUT_MS);
 
   const started = Date.now();
   const { queries, coins } = await finder.searchAll(idea, AbortSignal.timeout(env.REUSE_IMAGE_TIMEOUT_MS));
-  const ranked = rankCandidates(idea, coins, minAth);
+  const ranked = rankCandidates(target, coins, minAth);
   console.log(
     `gmgn returned ${coins.length} distinct coins for ${queries.map((q) => `"${q}"`).join(", ")} in ${Date.now() - started}ms; ` +
       `${ranked.length} eligible (min ATH $${minAth})`,
@@ -65,7 +68,7 @@ async function main(): Promise<void> {
         ath: Math.round(c.ath_market_cap ?? 0),
         mcp: Math.round(c.mcp ?? 0),
         holders: c.holder_count ?? 0,
-        rejected: rejectReason(idea, c, minAth) ?? "",
+        rejected: rejectReason(target, c, minAth) ?? "",
         logo: c.logo ?? "",
       })),
     );
@@ -74,6 +77,7 @@ async function main(): Promise<void> {
     ranked.map((r, i) => ({
       rank: i + 1,
       tier: r.tier,
+      ticker: r.ticker ?? "",
       chain: r.coin.chain,
       name: r.coin.name,
       symbol: r.coin.symbol,
@@ -97,7 +101,8 @@ async function main(): Promise<void> {
   const path = join(env.CACHE_DIR, "images", "reused", `find-${slug(name)}.${extensionFor(mime)}`);
   await saveImage(path, bytes);
   console.log(
-    `winner: ${winner.coin.name} (${winner.coin.symbol}, ${winner.coin.chain}, ATH $${Math.round(winner.ath)})`,
+    `winner: ${winner.coin.name} (${winner.coin.symbol}, ${winner.coin.chain}, ATH $${Math.round(winner.ath)})` +
+      (winner.ticker ? `; a launch would take the ticker ${winner.ticker}` : ""),
   );
   console.log(`saved ${bytes.length} bytes (${mime}) -> ${path}`);
 }

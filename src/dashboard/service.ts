@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { getAddress, isAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { gmgnCoinUrl } from "../brain/reuse.js";
 import type { Pair } from "../config/pairs.js";
 import type { Logger } from "../logger.js";
 import type { LongApi } from "../long/api.js";
@@ -721,6 +722,7 @@ export class PortfolioService {
     const xLink = base?.token_uri_data?.social_links?.find((l) => l.label.toLowerCase() === "x")?.url ?? null;
     const txHash = s.launch.txHash ? (s.launch.txHash as Hex) : null;
     const gas = txHash ? launchGasByTx.get(txHash.toLowerCase()) : null;
+    const borrowed = s.launch.image?.reuse?.borrowed;
 
     return {
       address: s.address,
@@ -733,6 +735,7 @@ export class PortfolioService {
         long: longTokenUrl(s.address),
         explorer: txHash ? `${ROBINHOOD_EXPLORER_URL}/tx/${txHash}` : `${ROBINHOOD_EXPLORER_URL}/address/${s.address}`,
         x: xLink && xLink !== s.launch.tweetUrl ? xLink : null,
+        logoSource: borrowed?.address ? gmgnCoinUrl(borrowed.chain, borrowed.address) : null,
       },
       launch: {
         txHash,
@@ -740,6 +743,7 @@ export class PortfolioService {
         handle: s.launch.handle,
         gasWei: gas === null || gas === undefined ? null : gas.toString(),
         origin: s.launch.origin,
+        image: s.launch.image ?? null,
       },
       market,
       fees,

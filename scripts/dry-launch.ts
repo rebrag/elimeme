@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
 import { matchTweet } from "../src/rules/matcher.js";
 import { LaunchSkipped } from "../src/long/launch.js";
+import type { LaunchImage } from "../src/dashboard/types.js";
 import type { TweetEvent, TweetKind } from "../src/feed/types.js";
 
 function arg(name: string): string | undefined {
@@ -80,6 +81,7 @@ async function main(): Promise<void> {
     txHash: string | null;
     tokenAddress: string | null;
     error: string | null;
+    image?: LaunchImage;
   }) => {
     const finishedAt = new Date();
     app.store.recordLaunch({
@@ -126,6 +128,7 @@ async function main(): Promise<void> {
     txHash: result.txHash,
     tokenAddress: result.tokenAddress,
     error: null,
+    image: result.image,
   });
   console.log(
     JSON.stringify(

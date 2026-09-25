@@ -179,10 +179,13 @@ describe("BotService", () => {
   });
 
   it("warns when the running bot differs from this dashboard in checkout, rules file or build", async () => {
+    // Explicit start times: instances list oldest first, and records made within one millisecond would tie.
+    const startedAt = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
     alive.add(500);
     await writeInstance(
       registryDir(home),
       here({
+        startedAt: startedAt(0),
         cwd: join(home, "elsewhere"),
         rulesFile: join(home, "elsewhere", "rules.yaml"),
         build: { ...build, sha: "b".repeat(40), shortSha: "bbbbbbb" },
@@ -199,12 +202,24 @@ describe("BotService", () => {
     alive.add(9);
     await writeInstance(
       registryDir(home),
-      record({ pid: 9, stateDir: join(home, "other-state"), effectiveMode: "live", wallet: "0xabc" }),
+      record({
+        pid: 9,
+        startedAt: startedAt(1),
+        stateDir: join(home, "other-state"),
+        effectiveMode: "live",
+        wallet: "0xabc",
+      }),
     );
     alive.add(10);
     await writeInstance(
       registryDir(home),
-      record({ pid: 10, stateDir: join(home, "third-state"), effectiveMode: "live", wallet: "0xABC" }),
+      record({
+        pid: 10,
+        startedAt: startedAt(2),
+        stateDir: join(home, "third-state"),
+        effectiveMode: "live",
+        wallet: "0xABC",
+      }),
     );
     const service = new BotService(deps);
     const overview = await service.overview();
