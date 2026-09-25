@@ -1169,6 +1169,22 @@ body {
   font-weight: 600;
 }
 
+/* Label and value side by side, one decision per row. */
+.image-tip__facts--rows {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
+.image-tip__facts--rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.image-tip__facts--rows dd {
+  text-align: right;
+}
+
 .stats-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2382,6 +2398,64 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Which version decides the pair, the ticker, the name and the picture: closed, one line says what is in force. */
+
+.settings__decisions {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+
+.settings__decisions > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.settings__decisions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings__decisions > summary::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+
+.settings__decisions[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.settings__decisions[open] > summary {
+  margin-bottom: 10px;
+}
+
+.settings__decisions-title {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings__decisions-summary {
+  font-size: 12px;
+  color: var(--faint);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings__decisions-grid {
+  padding-bottom: 4px;
 }
 
 .settings__file {

@@ -26,6 +26,7 @@ function token(over: {
       gasWei: over.gasWei ?? null,
       origin: "bot",
       image: null,
+      decisions: null,
     },
     market:
       over.marketCapUsd === undefined

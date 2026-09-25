@@ -17,6 +17,7 @@ const settings = app.settings.current;
 console.log(
   `mode:      ${app.effectiveMode()} (settings.json rev ${settings.revision} asks for ${settings.mode}; LIVE=${env.LIVE})`,
 );
+console.log(`decides:   pair ${settings.pairSource}, ticker ${settings.tickerSource}, name ${settings.nameSource}`);
 console.log(
   `images:    ${settings.imageSource === "rules" ? "per rule" : `every rule: ${settings.imageSource}`}, on a gmgn miss: ${settings.reuseMissPolicy}`,
 );

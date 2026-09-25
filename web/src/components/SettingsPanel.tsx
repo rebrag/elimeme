@@ -1,5 +1,14 @@
 import { useState } from "react";
 import {
+  DECISION_AXES,
+  IMAGE_VERSIONS,
+  NAME_VERSIONS,
+  PAIR_VERSIONS,
+  TICKER_VERSIONS,
+  versionOf,
+  type DecisionKey,
+} from "../../../src/config/decisions.js";
+import {
   estimateLaunch,
   formatCost,
   IMAGE_PRICES,
@@ -25,6 +34,9 @@ import { AlertIcon } from "./Icons.js";
 
 const SEED_KEYS: (keyof SettingsSeeds)[] = [
   "mode",
+  "pairSource",
+  "tickerSource",
+  "nameSource",
   "imageSource",
   "reuseMissPolicy",
   "reuseMinAthMcap",
@@ -35,23 +47,20 @@ const SEED_KEYS: (keyof SettingsSeeds)[] = [
   "imageModel",
 ];
 
+const DECISION_KEYS: DecisionKey[] = DECISION_AXES.map((a) => a.key);
+
 const MODES: { value: BotMode; label: string; hint: string }[] = [
   { value: "live", label: "Live", hint: "Sends real launch transactions from the hot wallet" },
   { value: "dry-run", label: "Dry run", hint: "Runs the whole pipeline, uploads included, but never sends" },
   { value: "paused", label: "Paused", hint: "Keeps the feed open and ignores every match" },
 ];
 
-const IMAGE_SOURCES: { value: ImageSource; label: string }[] = [
-  { value: "rules", label: "Per rule (each rule's own image mode)" },
-  { value: "reuse", label: "gmgn.ai search: borrow the logo of the best existing coin with the same name" },
-  { value: "cached", label: "Cached keyword picture for every rule" },
-  { value: "generate", label: "Fresh gpt-image picture for every tweet" },
-  { value: "tweet", label: "The tweet's own picture for every rule" },
-];
-
 function seedsOf(view: SettingsView): SettingsSeeds {
   const {
     mode,
+    pairSource,
+    tickerSource,
+    nameSource,
     imageSource,
     reuseMissPolicy,
     reuseMinAthMcap,
@@ -63,6 +72,9 @@ function seedsOf(view: SettingsView): SettingsSeeds {
   } = view.settings;
   return {
     mode,
+    pairSource,
+    tickerSource,
+    nameSource,
     imageSource,
     reuseMissPolicy,
     reuseMinAthMcap,
@@ -83,6 +95,16 @@ export function describeImageCost(cost: ImageModeCost): string {
   return `≈ ${formatCost(typical.usd)} per launch`;
 }
 
+/** One line naming the version in force on each axis, for the collapsed decisions block and the Bot panel. */
+export function describeDecisions(s: Pick<SettingsSeeds, DecisionKey>): string {
+  return [
+    `Pair: ${versionOf(PAIR_VERSIONS, s.pairSource).title}`,
+    `Ticker: ${versionOf(TICKER_VERSIONS, s.tickerSource).title}`,
+    `Name: ${versionOf(NAME_VERSIONS, s.nameSource).title}`,
+    `Image: ${versionOf(IMAGE_VERSIONS, s.imageSource).title}`,
+  ].join(" · ");
+}
+
 interface Props {
   settings: SettingsState;
   rules: RulesView | null;
@@ -101,6 +123,7 @@ export function SettingsPanel({ settings, rules, here }: Props) {
 function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsView }) {
   const [form, setForm] = useState<SettingsSeeds>(() => seedsOf(view));
   const [armed, setArmed] = useState(false);
+  const [decisionsOpened, setDecisionsOpened] = useState(false);
   const saved = seedsOf(view);
   const patch: Partial<SettingsSeeds> = {};
   for (const key of SEED_KEYS) {
@@ -109,6 +132,8 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
   const dirty = Object.keys(patch).length > 0;
   const goingLive = form.mode === "live" && saved.mode !== "live";
   const canSave = dirty && !settings.saving && (!goingLive || armed);
+  // A pending change keeps the block open, so a Reset or a reload never hides what is about to be saved.
+  const decisionsDirty = DECISION_KEYS.some((key) => form[key] !== saved[key]);
 
   const set = <K extends keyof SettingsSeeds>(key: K, value: SettingsSeeds[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -125,7 +150,7 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
   // Costs follow the form, not the file, so the numbers answer "what would this cost" before Save.
   const rulesCosts = rulesCostInput(rules);
   const estimate = estimateLaunch(form, rulesCosts);
-  const naming = namingCost(form.claudeModel);
+  const naming = namingCost(form.claudeModel, form.tickerSource, form.pairSource);
   const vision = visionCost(form.claudeModel);
   const perImage = imageCost(form.imageModel);
   const imageNote = IMAGE_PRICES[form.imageModel]?.note;
@@ -141,6 +166,26 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
     : applied && applied.revision === view.settings.revision
       ? `Applied by the bot ${timeAgo(applied.appliedAt)}.`
       : `The bot still runs revision ${applied?.revision ?? 0}; it picks this up within a second or two.`;
+
+  /** What sits under each decision select: the version's summary, plus what only this form knows. */
+  const decisionHint = (key: DecisionKey): string => {
+    switch (key) {
+      case "pairSource":
+        return versionOf(PAIR_VERSIONS, form.pairSource).summary;
+      case "tickerSource":
+        return `${versionOf(TICKER_VERSIONS, form.tickerSource).summary}${
+          naming === null ? "" : ` ≈ ${formatCost(naming)} per naming call.`
+        }`;
+      case "nameSource":
+        return versionOf(NAME_VERSIONS, form.nameSource).summary;
+      case "imageSource":
+        return `${
+          form.imageSource === "rules"
+            ? "Rules keep their own image mode; the Rules block prices each one."
+            : `${versionOf(IMAGE_VERSIONS, form.imageSource).summary} Overrides every rule: ${sourceCost(form.imageSource)}.`
+        }${form.imageSource === "generate" && !view.env.canGenerate ? " OPENAI_API_KEY is not set, so generation would fail." : ""}`;
+    }
+  };
 
   return (
     <form
@@ -205,31 +250,6 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
       </fieldset>
 
       <div className="settings__grid">
-        <label className="field field--wide">
-          <span className="field__label">
-            Image source <CreditsChip provider="OpenAI" />
-          </span>
-          <select
-            className="select"
-            value={form.imageSource}
-            onChange={(e) => set("imageSource", e.target.value as ImageSource)}
-          >
-            {IMAGE_SOURCES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label} · {sourceCost(s.value)}
-              </option>
-            ))}
-          </select>
-          <span className="field__hint">
-            {form.imageSource === "rules"
-              ? "Rules keep their own image mode; the Rules block prices each one."
-              : `Overrides the image mode of every rule with "${form.imageSource}": ${sourceCost(form.imageSource)}.`}
-            {form.imageSource === "generate" && !view.env.canGenerate
-              ? " OPENAI_API_KEY is not set, so generation would fail."
-              : ""}
-          </span>
-        </label>
-
         <label className="field">
           <span className="field__label">
             When gmgn.ai has no match <CreditsChip provider="OpenAI" />
@@ -351,6 +371,41 @@ function SettingsForm({ view, settings, rules, here }: Props & { view: SettingsV
           long.xyz, IPFS and the RPC are free; gas is paid in ETH and counted in the summary above.
         </span>
       </div>
+
+      <details
+        className="settings__decisions"
+        open={decisionsOpened || decisionsDirty}
+        onToggle={(e) => setDecisionsOpened(e.currentTarget.open)}
+      >
+        <summary>
+          <span className="settings__decisions-title">How each coin is decided</span>
+          <span className="settings__decisions-summary">{describeDecisions(form)}</span>
+        </summary>
+        <div className="settings__grid settings__decisions-grid">
+          {DECISION_AXES.map((axis) => (
+            <label key={axis.key} className="field">
+              <span className="field__label">
+                {axis.label}
+                {axis.key === "imageSource" && <CreditsChip provider="OpenAI" />}
+                {axis.key === "tickerSource" && <CreditsChip provider="Anthropic" />}
+              </span>
+              <select
+                className="select"
+                value={form[axis.key]}
+                onChange={(e) => set(axis.key, e.target.value as never)}
+              >
+                {axis.versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.title} · since {v.since}
+                    {axis.key === "imageSource" ? ` · ${sourceCost(v.id as ImageSource)}` : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="field__hint">{decisionHint(axis.key)}</span>
+            </label>
+          ))}
+        </div>
+      </details>
 
       {settings.notice && (
         <div className="banner banner--warn" role="alert">

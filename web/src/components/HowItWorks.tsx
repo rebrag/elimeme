@@ -1,3 +1,4 @@
+import { NAME_VERSIONS, TICKER_VERSIONS, versionOf } from "../../../src/config/decisions.js";
 import { formatCost, imageCost, namingCost, visionCost } from "../../../src/config/pricing.js";
 import type { BotMode, InstanceView, RulesView, SettingsView } from "../../../src/dashboard/types.js";
 
@@ -30,7 +31,9 @@ export function HowItWorks({ settings, rules, here }: Props) {
   const modes = { cached: 0, generate: 0, tweet: 0, reuse: 0 };
   for (const r of list) modes[r.image ?? "cached"] += 1;
   const override = s.imageSource !== "rules";
-  const naming = namingCost(s.claudeModel);
+  const ticker = versionOf(TICKER_VERSIONS, s.tickerSource);
+  const name = versionOf(NAME_VERSIONS, s.nameSource);
+  const naming = namingCost(s.claudeModel, s.tickerSource, s.pairSource);
   const vision = visionCost(s.claudeModel);
   const perImage = imageCost(s.imageModel);
   const missCopy =
@@ -61,19 +64,32 @@ export function HowItWorks({ settings, rules, here }: Props) {
       </li>
       <li>
         <b>Name and ticker.</b> Claude (<span className="mono">{s.claudeModel}</span>, ≈ {formatCost(naming)} in
-        Anthropic credits per call) reads the post with its paired stock and proposes a name of at most 40 characters, a
-        ticker, three alternates, a visual keyword and a logo scene. The ticker is the post's punchline or coined term.
-        The rule's keyword is a naming hint except in generate mode.
+        Anthropic credits per call) reads the post with its paired stock and proposes 3 or 4 complete candidates, best
+        first, each a ticker, a name of at most 40 characters and a logo scene that belong together, plus a visual
+        keyword. Ticker version <b>{ticker.title}</b> (since {ticker.since}): {ticker.summary} Name version{" "}
+        <b>{name.title}</b> (since {name.since}): {name.summary} The rule's keyword is a naming hint except in generate
+        mode and when Claude picks the pair. Both versions are chosen in Settings, under "How each coin is decided".
       </li>
       <li>
-        <b>Ticker on chain.</b> One multicall checks every candidate: the primary, then the alternates, then the primary
-        with X, XX, XXX, IO, AI or COIN appended, 1 to 15 letters. The first free one wins, except on a reuse launch,
-        where the free candidate whose proven coin lends the logo is taken instead so the picture and the ticker agree.
-        Tickers stay reserved for 24 hours after a launch.
+        <b>Ticker on chain.</b> One multicall checks every candidate's ticker, then each with X, XX, XXX, IO, AI or COIN
+        appended, 1 to 15 letters. The first free one wins together with its candidate's name and scene, except on a
+        reuse launch, where the free candidate whose proven coin lends the logo is taken instead so the picture, the
+        name and the ticker agree. Tickers stay reserved for 24 hours after a launch.
       </li>
       <li>
-        <b>Pair.</b> The rule names the Robinhood stock token the coin trades against
-        {pairs.length > 0 ? `; in use: ${pairs.join(", ")}` : ""}.
+        <b>Pair.</b>{" "}
+        {s.pairSource === "namer" ? (
+          <>
+            Claude picks the company or asset the post is about from every available pair, and the rule's pair is the
+            fallback when nothing fits{pairs.length > 0 ? ` (fallbacks in use: ${pairs.join(", ")})` : ""}. On a picked
+            pair the rule's cached keyword picture is skipped in favour of the idea's own keyword.
+          </>
+        ) : (
+          <>
+            The rule names the Robinhood stock token the coin trades against
+            {pairs.length > 0 ? `; in use: ${pairs.join(", ")}` : ""}.
+          </>
+        )}
       </li>
       <li>
         <b>Image.</b>{" "}

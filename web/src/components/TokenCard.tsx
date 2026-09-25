@@ -133,7 +133,12 @@ export function TokenCard({ token, onClaimed, explorerBase }: TokenCardProps) {
       </section>
 
       <footer className="token-card__foot">
-        <TokenLinks links={token.links} tweet={token.tweet} image={token.launch.image} />
+        <TokenLinks
+          links={token.links}
+          tweet={token.tweet}
+          image={token.launch.image}
+          decisions={token.launch.decisions}
+        />
         {token.errors.length > 0 && (
           <ul className="issues" aria-label="Data issues">
             {token.errors.map((e) => (

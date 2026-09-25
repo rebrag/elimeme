@@ -214,6 +214,8 @@ export interface TokenView {
     origin: LaunchOrigin;
     /** How the picture was chosen; null for launches found on chain or recorded before this was kept. */
     image: LaunchImage | null;
+    /** The versions that decided the coin; null for launches found on chain or recorded before this was kept. */
+    decisions: LaunchDecisions | null;
   };
   market: MarketView | null;
   fees: FeesView | null;
@@ -300,9 +302,33 @@ export type ImageSource = "rules" | "reuse" | "cached" | "generate" | "tweet";
 /** What happens when the gmgn.ai search finds no proven coin: skip the launch, or fall through to the rule's fallbacks. */
 export type ReuseMissPolicy = "skip" | "fallback";
 
+/**
+ * Which version decides each part of a coin (see `src/config/decisions.ts` for what each id means and since when).
+ * The pair: the rule's own, or Claude's pick of the company the post is about with the rule's pair as fallback.
+ */
+export type PairSource = "rule" | "namer";
+/** How the ticker word of every candidate is chosen. */
+export type TickerSource = "punchline" | "subject" | "company";
+/** How a candidate's name is written around its ticker. */
+export type NameSource = "around-ticker" | "phrase" | "spelled-joke";
+/** Under the `namer` pair source: Claude named a listed pair, or picked none and the rule's pair was used. */
+export type PairOutcome = "rule" | "chosen" | "fallback";
+
+/** The versions a launch ran with, kept on its record so earnings can be compared per version. */
+export interface LaunchDecisions {
+  pair: PairSource;
+  ticker: TickerSource;
+  name: NameSource;
+  image: ImageSource;
+  pairOutcome: PairOutcome;
+}
+
 /** The editable part of settings.json; env values seed it when the file is missing. */
 export interface SettingsSeeds {
   mode: BotMode;
+  pairSource: PairSource;
+  tickerSource: TickerSource;
+  nameSource: NameSource;
   imageSource: ImageSource;
   reuseMissPolicy: ReuseMissPolicy;
   /** Minimum all-time-high market cap (USD) an existing gmgn coin needs before its logo is copied. */
@@ -383,6 +409,9 @@ export interface InstanceRecord {
   /** Requested mode from settings.json and the mode actually in force (live needs envLive plus passing checks). */
   mode: BotMode;
   effectiveMode: BotMode;
+  pairSource: PairSource;
+  tickerSource: TickerSource;
+  nameSource: NameSource;
   imageSource: ImageSource;
   reuseMissPolicy: ReuseMissPolicy;
   settings: {

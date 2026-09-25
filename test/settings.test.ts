@@ -17,6 +17,9 @@ import type { SettingsSeeds } from "../src/dashboard/types.js";
 
 const seeds: SettingsSeeds = {
   mode: "dry-run",
+  pairSource: "rule",
+  tickerSource: "punchline",
+  nameSource: "around-ticker",
   imageSource: "reuse",
   reuseMissPolicy: "skip",
   reuseMinAthMcap: 25_000,
@@ -37,6 +40,9 @@ describe("settings", () => {
   it("seeds from the environment, with LIVE deciding the mode", () => {
     const env = {
       LIVE: true,
+      PAIR_SOURCE: "namer",
+      TICKER_SOURCE: "subject",
+      NAME_SOURCE: "phrase",
       IMAGE_SOURCE: "rules",
       REUSE_MISS_POLICY: "fallback",
       REUSE_MIN_ATH_MCAP: 1,
@@ -48,6 +54,9 @@ describe("settings", () => {
     } as unknown as Env;
     expect(seedsFromEnv(env)).toEqual({
       mode: "live",
+      pairSource: "namer",
+      tickerSource: "subject",
+      nameSource: "phrase",
       imageSource: "rules",
       reuseMissPolicy: "fallback",
       reuseMinAthMcap: 1,
@@ -75,7 +84,14 @@ describe("settings", () => {
     expect(s.mode).toBe("paused");
     expect(s.claudeModel).toBe("other");
     expect(s.imageSource).toBe("reuse");
+    expect(s.tickerSource).toBe("punchline");
+    expect(resolveSettings({ tickerSource: "company", nameSource: "phrase" }, seeds)).toMatchObject({
+      tickerSource: "company",
+      nameSource: "phrase",
+      pairSource: "rule",
+    });
     expect(() => resolveSettings({ mode: "sideways" }, seeds)).toThrow();
+    expect(() => resolveSettings({ tickerSource: "judge" }, seeds)).toThrow();
     expect(() => resolveSettings({ reuseImageTimeoutMs: -1 }, seeds)).toThrow();
   });
 

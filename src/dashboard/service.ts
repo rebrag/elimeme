@@ -744,6 +744,7 @@ export class PortfolioService {
         gasWei: gas === null || gas === undefined ? null : gas.toString(),
         origin: s.launch.origin,
         image: s.launch.image ?? null,
+        decisions: s.launch.decisions ?? null,
       },
       market,
       fees,

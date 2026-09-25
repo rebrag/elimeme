@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Hex } from "viem";
+import { DECISION_DEFAULTS, IMAGE_SOURCES, NAME_SOURCES, PAIR_SOURCES, TICKER_SOURCES } from "./decisions.js";
 import { resolveDashboardPorts, type DashboardPorts } from "./ports.js";
 
 const hexKey = /^0x[0-9a-fA-F]{64}$/;
@@ -76,11 +77,15 @@ const EnvSchema = z.object({
   /** Built React app served by the dashboard server; relative to the working directory like STATE_DIR. */
   DASHBOARD_STATIC_DIR: z.string().default("web/dist"),
   /**
-   * Seeds for STATE_DIR/settings.json when it does not exist yet (the file wins afterwards): the global image
-   * policy and what to do when the gmgn.ai search comes up empty. The defaults are the "logos from gmgn only"
-   * experiment; set IMAGE_SOURCE=rules to seed the per-rule behaviour instead.
+   * Seeds for STATE_DIR/settings.json when it does not exist yet (the file wins afterwards): which version decides
+   * the pair, the ticker and the name (see config/decisions.ts), the global image policy, and what to do when the
+   * gmgn.ai search comes up empty. The image default is the "logos from gmgn only" experiment; set
+   * IMAGE_SOURCE=rules to seed the per-rule behaviour instead.
    */
-  IMAGE_SOURCE: z.enum(["rules", "reuse", "cached", "generate", "tweet"]).default("reuse"),
+  PAIR_SOURCE: z.enum(PAIR_SOURCES).default(DECISION_DEFAULTS.pair),
+  TICKER_SOURCE: z.enum(TICKER_SOURCES).default(DECISION_DEFAULTS.ticker),
+  NAME_SOURCE: z.enum(NAME_SOURCES).default(DECISION_DEFAULTS.name),
+  IMAGE_SOURCE: z.enum(IMAGE_SOURCES).default("reuse"),
   REUSE_MISS_POLICY: z.enum(["skip", "fallback"]).default("skip"),
   /** Machine-wide home for the bot instance registry and the live-wallet lock, shared by every checkout. */
   ELIMEME_HOME: z.string().default(join(homedir(), ".elimeme")),

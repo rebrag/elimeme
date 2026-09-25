@@ -6,6 +6,7 @@ import { describeBuild, formatDuration, timeAgo } from "../lib/format.js";
 import { FeedList } from "./FeedList.js";
 import { AlertIcon, CloseIcon, RefreshIcon } from "./Icons.js";
 import { Panel } from "./Panel.js";
+import { describeDecisions } from "./SettingsPanel.js";
 
 type RunState = "running" | "starting" | "stopping" | "stopped" | "stale";
 
@@ -251,10 +252,10 @@ export function BotPanel({ bot, estimate, hidden = false }: Props) {
                   </dd>
                 </div>
                 <div className="fact">
-                  <dt>Images</dt>
+                  <dt>Decides</dt>
                   <dd>
                     <span className="fact__line">
-                      {here.imageSource === "rules" ? "per rule" : `every rule: ${here.imageSource}`}
+                      {describeDecisions(here)}
                       {here.imageSource === "reuse" || here.imageSource === "rules"
                         ? ` · on a gmgn miss: ${here.reuseMissPolicy === "skip" ? "skip the launch" : "fall back"}`
                         : ""}

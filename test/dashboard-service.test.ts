@@ -240,14 +240,17 @@ describe("PortfolioService", () => {
         },
       },
     };
-    const h = await harness(undefined, { image });
+    const decisions = { pair: "rule", ticker: "punchline", name: "around-ticker", image: "reuse", pairOutcome: "rule" };
+    const h = await harness(undefined, { image, decisions });
     h.chain.push(chainLaunch({}));
     const { portfolio } = await h.settled();
     const ria = portfolio.tokens.find((t) => t.ticker === "RIA")!;
     expect(ria.launch.image).toEqual(image);
+    expect(ria.launch.decisions).toEqual(decisions);
     expect(ria.links.logoSource).toBe("https://gmgn.ai/bsc/token/0x1111111111111111111111111111111111111111");
     const alien = portfolio.tokens.find((t) => t.ticker === "ALIEN")!;
     expect(alien.launch.image).toBeNull();
+    expect(alien.launch.decisions).toBeNull();
     expect(alien.links.logoSource).toBeNull();
   });
 
