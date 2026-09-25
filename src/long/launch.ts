@@ -2,13 +2,31 @@ import { formatEther, type Address, type Hex } from "viem";
 import type { Clients } from "./chain.js";
 import type { LongApi, PreparedLaunch } from "./api.js";
 import type { PrivySession } from "./privy.js";
-import { freeTickers, type FreeTickers, type TickerReader } from "./factory.js";
-import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
+import { candidateIndex, freeTickers, type TickerReader } from "./factory.js";
+import {
+  NO_IMAGE,
+  type Candidate,
+  type CoinNamer,
+  type CoinIdea,
+  type ImageCheck,
+  type Pairing,
+} from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
 import type { LogoFinder } from "../brain/reuse.js";
+import type { Pair } from "../config/pairs.js";
 import type { ImageMode, ResolvedRule } from "../config/rules.js";
 import { effectiveImageMode } from "../config/settings.js";
-import type { ImageSource, LaunchImage, ReuseMissPolicy, SpendTag } from "../dashboard/types.js";
+import type {
+  ImageSource,
+  LaunchDecisions,
+  LaunchImage,
+  NameSource,
+  PairOutcome,
+  PairSource,
+  ReuseMissPolicy,
+  SpendTag,
+  TickerSource,
+} from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
@@ -18,6 +36,10 @@ import { ROBINHOOD_EXPLORER_URL } from "./constants.js";
 export interface LaunchSettings {
   /** Whether this launch may send the transaction. */
   live: boolean;
+  /** Which versions decide the pair, the ticker word and the name (see config/decisions.ts). */
+  pairSource: PairSource;
+  tickerSource: TickerSource;
+  nameSource: NameSource;
   /** Global image policy; "rules" keeps each rule's own mode. */
   imageSource: ImageSource;
   /** On a `reuse` mode miss: skip the launch, or fall through to the rule's fallbacks. */
@@ -40,6 +62,8 @@ export interface LaunchDeps {
   log: Logger;
   /** The settings in force, read at the start of each launch so a change mid-flight cannot mix policies. */
   settings: () => LaunchSettings;
+  /** What the `namer` pair source lets Claude choose from. */
+  pairChoices: Pair[];
 }
 
 export interface LaunchResult {
@@ -48,9 +72,16 @@ export interface LaunchResult {
   ticker: string;
   pairSymbol: string;
   numeraire: Address;
+  /** The pair the coin launched against, and whether the rule, the namer, or the fallback chose it. */
+  pair: Pair;
+  pairOutcome: PairOutcome;
   idea: CoinIdea;
+  /** The candidate whose ticker was free (or whose logo was borrowed): its name and scene are the coin's. */
+  chosen: Candidate;
   /** How the picture was chosen: the mode after the global override, where it came from, and any reuse search. */
   image: LaunchImage;
+  /** The versions this launch ran with. */
+  decisions: LaunchDecisions;
   imageCid: string;
   metadataCid: string;
   prepared: PreparedLaunch;
@@ -67,6 +98,30 @@ export class LaunchSkipped extends Error {
   }
 }
 
+/**
+ * A launch that died after the pair was settled, wrapping the cause with the same message. Under the `namer` pair
+ * source the record needs this to say which pair the launch was for.
+ */
+export class LaunchFailed extends Error {
+  constructor(
+    override readonly cause: Error,
+    readonly pair: Pair,
+  ) {
+    super(cause.message);
+    this.name = "LaunchFailed";
+  }
+}
+
+/** The pair a failed launch was for: the settled one when the failure came after naming, else the rule's. */
+export function failedPair(err: unknown, rule: ResolvedRule): Pair {
+  return err instanceof LaunchFailed ? err.pair : rule.pair;
+}
+
+/** What the namer is told about the pair: the rule's, or the choices with the rule's pair as fallback. */
+export function pairingFor(rule: ResolvedRule, pairSource: PairSource, choices: Pair[]): Pairing {
+  return pairSource === "namer" ? { mode: "namer", choices, fallback: rule.pair } : { mode: "fixed", pair: rule.pair };
+}
+
 function fill(template: string, tweet: TweetEvent): string {
   return template.replace(/\{handle\}/g, tweet.authorHandle).replace(/\{tweetUrl\}/g, tweet.url);
 }
@@ -75,13 +130,23 @@ export class Launcher {
   constructor(private readonly d: LaunchDeps) {}
 
   async launch(tweet: TweetEvent, rule: ResolvedRule): Promise<LaunchResult> {
+    const settled: { pair?: Pair } = {};
+    try {
+      return await this.run(tweet, rule, settled);
+    } catch (err) {
+      if (!settled.pair || err instanceof LaunchSkipped || !(err instanceof Error)) throw err;
+      throw new LaunchFailed(err, settled.pair);
+    }
+  }
+
+  /** The pipeline; `settled.pair` is filled in as soon as the pair is known so `launch` can label a failure. */
+  private async run(tweet: TweetEvent, rule: ResolvedRule, settled: { pair?: Pair }): Promise<LaunchResult> {
     const t0 = Date.now();
     const timings: Record<string, number> = {};
     const mark = (k: string) => (timings[k] = Date.now() - t0);
     const { log } = this.d;
     const settings = this.d.settings();
     const mode = effectiveImageMode(rule, settings.imageSource);
-    const pair = rule.pair;
     const wallet = this.d.clients.account.address;
     // Every paid call below is booked against this tweet, so the dashboard can say what each launch cost.
     const tag: SpendTag = { tweetId: tweet.id, handle: tweet.authorHandle, ruleId: rule.id, dryRun: !settings.live };
@@ -118,38 +183,96 @@ export class Launcher {
     }
 
     // 2. Think and authenticate concurrently.
-    // The keyword only themes the cached fallback picture; on generate rules it would steer the idea away from the tweet.
-    const hint = mode === "generate" ? undefined : rule.keyword;
-    const [idea, token, check, tweetPicture] = await Promise.all([
-      this.d.brain.coinIdea(tweet, pair, hint, tag),
+    // The keyword only themes the cached fallback picture: on generate rules it would steer the idea away from the
+    // tweet, and when Claude picks the pair it would steer the pick toward the rule's company.
+    const pairing = pairingFor(rule, settings.pairSource, this.d.pairChoices);
+    const hint = mode === "generate" || pairing.mode === "namer" ? undefined : rule.keyword;
+    const versions = { ticker: settings.tickerSource, name: settings.nameSource };
+    const [named, token, check, tweetPicture] = await Promise.all([
+      this.d.brain.coinIdea(tweet, pairing, { versions, hint, tag }),
       this.d.privy.getAccessToken(),
       inspection,
       picture,
     ]);
     mark("think");
-    log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
-
-    // 3. Free tickers and the picture together. On a reuse launch the logo decides the ticker: the best proven coin
-    //    whose symbol is a free candidate; otherwise the first free candidate.
-    const tickers = freeTickers(this.d.factory, idea.ticker, idea.alternates);
-    const [{ image, reuse }, { candidates, free }] = await Promise.all([
-      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag, tickers),
-      tickers,
-    ]);
-    const ticker = reuse?.borrowed?.ticker ?? free[0];
-    mark("image+ticker");
+    const { idea, pair, pairOutcome } = named;
+    settled.pair = pair;
     log.info(
-      { ticker, candidates, free, borrowed: reuse?.borrowed?.symbol ?? null, imageSource: image.source },
+      {
+        candidates: idea.candidates,
+        keyword: idea.keyword,
+        pair: pair.symbol,
+        pairOutcome,
+        pick: named.pick,
+        versions,
+        check,
+        image: firstImage,
+        parent: tweet.parent?.url,
+        imageMode: mode,
+      },
+      "coin idea",
+    );
+
+    // 3. The ticker, then the picture. One multicall says which candidates are free; on a reuse launch the logo
+    //    decides among them (the best proven coin named like a candidate, or whose symbol is a free ticker's word),
+    //    otherwise the first free one wins. The launch then takes that candidate's name and scene as a unit.
+    const tickers = idea.candidates.map((c) => c.ticker);
+    const checked = freeTickers(this.d.factory, tickers);
+    // The reuse search overlaps the chain check and awaits it itself; on every other mode the launcher waits here,
+    // so a failed chain check is never left unobserved.
+    const found =
+      mode === "reuse"
+        ? await this.d.reuse.findLogo({ candidates: idea.candidates, free: checked.then((t) => t.free) }, tweet.id)
+        : undefined;
+    const { candidates, free } = await checked;
+    const ticker = found?.borrowed?.ticker ?? free[0];
+    const chosen = idea.candidates[candidateIndex(ticker, tickers)]!;
+    mark("ticker");
+    const image = await this.pickImage(
+      rule,
+      pair,
+      pairOutcome,
+      mode,
+      settings,
+      chosen,
+      idea.keyword,
+      tweet,
+      tweetPicture,
+      check,
+      tag,
+      found?.image,
+    );
+    mark("image");
+    log.info(
+      {
+        ticker,
+        name: chosen.name,
+        candidates,
+        free,
+        borrowed: found?.borrowed?.symbol ?? null,
+        imageSource: image.source,
+      },
       "ticker and image chosen",
     );
-    const imageRecord: LaunchImage = { mode, source: image.source, reuse };
+    const imageRecord: LaunchImage = {
+      mode,
+      source: image.source,
+      reuse: found ? { queries: found.queries, borrowed: found.borrowed } : null,
+    };
+    const decisions: LaunchDecisions = {
+      pair: settings.pairSource,
+      ticker: settings.tickerSource,
+      name: settings.nameSource,
+      image: settings.imageSource,
+      pairOutcome,
+    };
 
     // 4. IPFS uploads (sequential: metadata needs the image CID).
     const imageCid = await this.d.api.uploadImage(image.bytes, image.filename, image.mime);
     mark("upload-image");
     // Description is a template fill, not model output: every generated token sits on the launch critical path.
     const metadataCid = await this.d.api.uploadMetadata({
-      name: idea.name,
+      name: chosen.name,
       description: fill(rule.description, tweet),
       feeReceiver: wallet,
       imageHash: `ipfs://${imageCid}`,
@@ -161,7 +284,7 @@ export class Launcher {
     const prepared = await this.d.api.prepareLaunch(
       {
         launcher: wallet,
-        name: idea.name,
+        name: chosen.name,
         ticker,
         numeraire: pair.address as Address,
         tokenURI: `ipfs://${metadataCid}`,
@@ -176,12 +299,16 @@ export class Launcher {
     );
 
     const base = {
-      name: idea.name,
+      name: chosen.name,
       ticker,
       pairSymbol: pair.symbol,
       numeraire: pair.address as Address,
+      pair,
+      pairOutcome,
       idea,
+      chosen,
       image: imageRecord,
+      decisions,
       imageCid,
       metadataCid,
       prepared,
@@ -229,43 +356,25 @@ export class Launcher {
   /**
    * Image policy by mode (the rule's own, or the global override), each step falling through to the next on failure:
    *   tweet     the tweet's own picture
-   *   generate  redraw the tweet's (or parent post's) picture into a logo, else draw the idea's scene from scratch
+   *   generate  redraw the tweet's (or parent post's) picture into the chosen candidate's scene, else draw that
+   *             scene from scratch
    *   cached    the tweet's picture if it shows an animal
-   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name, or whose symbol is a free
-   *             ticker candidate (which then becomes the ticker); with the "skip" miss policy a miss ends the launch
-   *             here instead of falling through
+   *   reuse     the logo the gmgn.ai search found (its coin named the chosen candidate); with the "skip" miss
+   *             policy a miss ends the launch here instead of falling through
    * then the pre-generated keyword picture, an opportunistic keyword generation (not for `generate`, which
    * already tried), and finally the rule's fallback file.
    *
-   * Returns the reuse search alongside the picture so the launch record keeps the words tried even on a miss.
-   * `tickers` is awaited only by the reuse search, alongside its queries, so the chain check overlaps them.
+   * The rule's keyword picture is about the rule's pair, so it is skipped when Claude chose another pair; the
+   * idea's own keyword takes over there. Every drawing carries a nod to the settled pair.
    */
-  private async chooseImage(
-    rule: ResolvedRule,
-    mode: ImageMode,
-    settings: LaunchSettings,
-    idea: CoinIdea,
-    tweet: TweetEvent,
-    tweetPicture: ImageBytes | undefined,
-    check: ImageCheck,
-    tag: SpendTag,
-    tickers: Promise<FreeTickers>,
-  ): Promise<{ image: ImageBytes; reuse: LaunchImage["reuse"] }> {
-    // The derived promise exists only on this branch; the launcher awaits `tickers` itself, so a failed chain check
-    // is never left unobserved.
-    const found =
-      mode === "reuse"
-        ? await this.d.reuse.findLogo({ ...idea, free: tickers.then((t) => t.free) }, tweet.id)
-        : undefined;
-    const image = await this.pickImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag, found?.image);
-    return { image, reuse: found ? { queries: found.queries, borrowed: found.borrowed } : null };
-  }
-
   private async pickImage(
     rule: ResolvedRule,
+    pair: Pair,
+    pairOutcome: PairOutcome,
     mode: ImageMode,
     settings: LaunchSettings,
-    idea: CoinIdea,
+    chosen: Candidate,
+    keyword: string,
     tweet: TweetEvent,
     tweetPicture: ImageBytes | undefined,
     check: ImageCheck,
@@ -285,34 +394,37 @@ export class Launcher {
         const reference =
           tweetPicture ??
           (parentImage && tweet.mediaUrls.length === 0 ? await images.download(parentImage) : undefined);
-        if (reference) return await images.remix(idea.imagePrompt, rule.pair.name, reference, tweet.id, timeout, tag);
+        if (reference) return await images.remix(chosen.imagePrompt, pair.name, reference, tweet.id, timeout, tag);
       } catch (err) {
         warn("image remix failed", err);
       }
       try {
-        return await images.generateFresh(idea.imagePrompt, rule.pair.name, tweet.id, timeout, tag);
+        return await images.generateFresh(chosen.imagePrompt, pair.name, tweet.id, timeout, tag);
       } catch (err) {
         warn("image generation failed", err);
       }
     } else if (mode === "reuse") {
       if (reused) return reused;
       if (settings.reuseMissPolicy === "skip") {
-        throw new LaunchSkipped(`no proven gmgn.ai coin to borrow a logo from for "${idea.name}" ($${idea.ticker})`);
+        throw new LaunchSkipped(
+          `no proven gmgn.ai coin to borrow a logo from for "${chosen.name}" ($${chosen.ticker})`,
+        );
       }
     } else if (check.isAnimal && tweetPicture) {
       return tweetPicture;
     }
 
     // Speed first: a pre-generated image for the rule's keyword is used immediately.
-    const cachedRule = rule.keyword ? await images.cached(rule.keyword) : undefined;
+    const ruleKeyword = pairOutcome === "chosen" ? undefined : rule.keyword;
+    const cachedRule = ruleKeyword ? await images.cached(ruleKeyword) : undefined;
     if (cachedRule) return cachedRule;
-    if (mode !== "generate" && idea.keyword && images.canGenerate) {
-      const live = await images.cached(idea.keyword);
+    if (mode !== "generate" && keyword && images.canGenerate) {
+      const live = await images.cached(keyword);
       if (live) return live;
       try {
-        return await images.generate(idea.keyword, rule.pair.name, settings.liveImageTimeoutMs, tag);
+        return await images.generate(keyword, pair.name, settings.liveImageTimeoutMs, tag);
       } catch (err) {
-        warn(`live image generation for "${idea.keyword}" failed`, err);
+        warn(`live image generation for "${keyword}" failed`, err);
       }
     }
     if (rule.fallbackImage) return images.fromFile(rule.fallbackImage);

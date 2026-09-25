@@ -5,38 +5,64 @@ import type { TweetEvent } from "../feed/types.js";
 import type { Pair } from "../config/pairs.js";
 import { claudeCallCost, type ClaudeTokens } from "../config/pricing.js";
 import { live, type Live } from "../config/settings.js";
-import type { SpendPurpose, SpendTag } from "../dashboard/types.js";
+import type { PairOutcome, SpendPurpose, SpendTag } from "../dashboard/types.js";
+import { normalizeTicker } from "../long/factory.js";
 import { NO_SPEND, type SpendSink } from "../store/spend.js";
 import type { ImageBytes } from "./images.js";
+import { composeSystem, type NamerVersions, type Pairing } from "./namer-prompts.js";
+
+export type { NamerVersions, Pairing } from "./namer-prompts.js";
 
 /** long.xyz accepts up to 40 characters for a coin name. */
 export const NAME_MAX_LEN = 40;
+/** At most this many candidates are kept; the prompt asks for 3 or 4. */
+export const MAX_CANDIDATES = 4;
 
-// Length limits are described to the model and clamped afterwards, not enforced by the schema: a launch must not
-// fail because the model wrote one character too many.
-export const CoinIdeaSchema = z.object({
-  name: z.string().min(1).describe("Coin name, 1-4 words and at most 40 characters, built around the ticker word"),
-  ticker: z
-    .string()
-    .min(1)
-    .describe(
-      "Primary ticker: the single most important word or acronym of the tweet, as a reader would remember it, in 2-8 uppercase letters A-Z only",
-    ),
-  alternates: z
-    .array(z.string())
-    .describe("Three alternate tickers, uppercase letters only, each different from ticker"),
-  keyword: z
-    .string()
-    .min(1)
-    .describe("Single concrete subject or concept of the tweet, a few words, suitable as an image prompt subject"),
+// Limits are described to the model and clamped afterwards, never enforced by the schema: structured outputs drop
+// length and array bounds and the SDK would fail the whole answer client-side over one character too many.
+export const CandidateSchema = z.object({
+  ticker: z.string().describe("Uppercase letters A-Z only, no digits or symbols; distinct from the other candidates"),
+  name: z.string().describe("This candidate's coin name, 1-4 words and at most 40 characters"),
   imagePrompt: z
     .string()
-    .min(1)
     .describe(
-      "One or two sentences describing the coin's logo: a specific funny scene that shows what the ticker word means in this tweet. Visual only, no words in the image",
+      "One or two sentences describing this candidate's logo: a specific funny scene that shows what its ticker word means in this tweet. Visual only, no words in the image",
     ),
 });
-export type CoinIdea = z.infer<typeof CoinIdeaSchema>;
+export type Candidate = z.infer<typeof CandidateSchema>;
+
+export const CoinIdeaSchema = z.object({
+  candidates: z
+    .array(CandidateSchema)
+    .describe("3 or 4 complete candidates, best first; the launch takes the first whose ticker is free"),
+  keyword: z
+    .string()
+    .describe("Single concrete subject or concept of the tweet, a few words, suitable as an image prompt subject"),
+});
+/** The same, plus the pair the namer picked, for the `namer` pair source. */
+export const PairedCoinIdeaSchema = CoinIdeaSchema.extend({
+  pair: z
+    .string()
+    .describe(
+      'The symbol of the chosen pair exactly as offered, or "none" when no offered company or asset is what the post is about',
+    ),
+});
+
+/** What one naming call produced, after clean-up: at least one usable candidate, best first. */
+export interface CoinIdea {
+  candidates: [Candidate, ...Candidate[]];
+  keyword: string;
+}
+
+/** The namer's answer: the idea and the pair it was named against. */
+export interface NamedCoin {
+  idea: CoinIdea;
+  pair: Pair;
+  /** The rule's pair, the namer's pick, or the fallback (it picked none, or something not offered). */
+  pairOutcome: PairOutcome;
+  /** What the namer wrote for the pair, for the log; null when the rule fixed it. */
+  pick: string | null;
+}
 
 export const ImageCheckSchema = z.object({
   isAnimal: z.boolean().describe("True if the image prominently features a real or cartoon animal"),
@@ -51,19 +77,15 @@ export type ImageCheck = z.infer<typeof ImageCheckSchema>;
 
 export const NO_IMAGE: ImageCheck = { isAnimal: false, animal: null, isMeme: false };
 
-const SYSTEM = `You name memecoins launched the instant a tweet appears. You receive one tweet, sometimes the post it replies to or quotes, and the stock the coin will be paired with.
-Rules:
-- Ticker first. It is the word that carries the tweet's point: the conclusion, punchline, slogan, or coined term the author lands on. Never a greeting, an @mention, or a throwaway opener, and never the author's name unless the tweet is about them. Prefer acronyms and emphasized words the author leans on: a post that builds to "within the eco it's PVE" gets PVE (not WAIT from "wait king"); "Cybertruck now comes in pink" gets PINK. Take it from the tweet as written, uppercase A-Z only, no digits or symbols, 2-8 letters; abbreviate a longer word recognizably.
-- Name: 1-4 words built around the ticker word, so name and ticker obviously match. Go for the punchline: the funniest, most memorable phrasing of it.
-- A reply or quote is often thin on its own ("Yes", "🤣", "Concerning"). Read it together with the parent post: take the ticker from the joke the exchange makes, or from the parent post's subject with the reply as the twist.
-- Alternates: three more letters-only tickers, distinct from the primary, each still tied to the tweet.
-- keyword: the single most concrete visual subject (an object, animal, place, product, or scene). If the tweet is abstract, pick the paired stock's product or mascot.
-- imagePrompt: the logo you would draw for this coin. One specific comic scene that shows what the ticker word means in this tweet, so the picture and the ticker belong together: concrete nouns, an action, a mood. No text in the image.
-- Keep it fun and fast. Output only the structured object.`;
+/** What a naming call is told beyond the tweet and the pair. `tag` books its cost against that tweet. */
+export interface NamingOptions {
+  versions: NamerVersions;
+  hint?: string | undefined;
+  tag?: SpendTag | undefined;
+}
 
-/** `tag` names the launch a call is made for, so its cost is booked against that tweet. */
 export interface CoinNamer {
-  coinIdea(tweet: TweetEvent, pair: Pair, hint?: string, tag?: SpendTag): Promise<CoinIdea>;
+  coinIdea(tweet: TweetEvent, pairing: Pairing, opts: NamingOptions): Promise<NamedCoin>;
   inspectImage(image: ImageBytes, tag?: SpendTag): Promise<ImageCheck>;
 }
 
@@ -88,7 +110,7 @@ function mediaType(mime: string): ImageMediaType {
   return (IMAGE_MEDIA_TYPES.has(mime) ? mime : "image/jpeg") as ImageMediaType;
 }
 
-export function coinIdeaPrompt(tweet: TweetEvent, pair: Pair, hint?: string): string {
+export function coinIdeaPrompt(tweet: TweetEvent, pairing: Pairing, hint?: string): string {
   const lines = [`Tweet by @${tweet.authorHandle} (${tweet.authorName}):`, `"""${tweet.text}"""`];
   if (tweet.mediaUrls.length > 0) lines.push(`The tweet has ${tweet.mediaUrls.length} image(s).`);
   const p = tweet.parent;
@@ -98,9 +120,49 @@ export function coinIdeaPrompt(tweet: TweetEvent, pair: Pair, hint?: string): st
     lines.push(p.text ? `"""${p.text}"""` : "(parent text unavailable)");
     if (p.mediaUrls.length > 0) lines.push(`The parent post has ${p.mediaUrls.length} image(s).`);
   }
-  lines.push(`Paired stock: ${pair.symbol} (${pair.name}).`);
+  if (pairing.mode === "fixed") {
+    lines.push(`Paired stock: ${pairing.pair.symbol} (${pairing.pair.name}).`);
+  } else {
+    lines.push(
+      `Pair: choose it from the list in your instructions and answer with its symbol. If none fits, answer "none" and the coin pairs with the rule's pair, ${pairing.fallback.symbol} (${pairing.fallback.name}).`,
+    );
+  }
   if (hint) lines.push(`Rule theme hint: ${hint}.`);
   return lines.join("\n");
+}
+
+/** The namer's pick as a pair: "none", blank, or a symbol that was not offered all mean the fallback. */
+export function resolveChosenPair(
+  pick: string,
+  choices: Pair[],
+  fallback: Pair,
+): { pair: Pair; pairOutcome: PairOutcome } {
+  const symbol = pick.trim().replace(/^\$/, "").toUpperCase();
+  if (symbol === "" || symbol === "NONE") return { pair: fallback, pairOutcome: "fallback" };
+  const pair = choices.find((p) => p.symbol.toUpperCase() === symbol);
+  return pair ? { pair, pairOutcome: "chosen" } : { pair: fallback, pairOutcome: "fallback" };
+}
+
+/**
+ * Applies what the schema describes but does not enforce: candidates with an unusable or repeated ticker are
+ * dropped, names are clamped, at most MAX_CANDIDATES are kept. Throws when no candidate survives, which is a
+ * failed naming call rather than a launch under a broken ticker.
+ */
+export function tidyIdea(raw: z.infer<typeof CoinIdeaSchema>): CoinIdea {
+  const candidates: Candidate[] = [];
+  const seen = new Set<string>();
+  for (const c of raw.candidates) {
+    const ticker = normalizeTicker(c.ticker);
+    const name = c.name.trim().slice(0, NAME_MAX_LEN).trim();
+    const imagePrompt = c.imagePrompt.trim();
+    if (!ticker || seen.has(ticker) || name.length === 0) continue;
+    seen.add(ticker);
+    candidates.push({ ticker, name, imagePrompt });
+    if (candidates.length === MAX_CANDIDATES) break;
+  }
+  const [first, ...rest] = candidates;
+  if (!first) throw new Error(`Claude returned no usable candidates: ${JSON.stringify(raw.candidates)}`);
+  return { candidates: [first, ...rest], keyword: raw.keyword.trim() };
 }
 
 export class Brain implements CoinNamer {
@@ -115,23 +177,39 @@ export class Brain implements CoinNamer {
     this.client = new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 });
   }
 
-  async coinIdea(tweet: TweetEvent, pair: Pair, hint?: string, tag?: SpendTag): Promise<CoinIdea> {
+  async coinIdea(tweet: TweetEvent, pairing: Pairing, opts: NamingOptions): Promise<NamedCoin> {
+    const system = composeSystem(opts.versions, pairing);
+    const prompt = coinIdeaPrompt(tweet, pairing, opts.hint);
+    if (pairing.mode === "fixed") {
+      const out = await this.name(CoinIdeaSchema, system, prompt, opts.tag);
+      return { idea: tidyIdea(out), pair: pairing.pair, pairOutcome: "rule", pick: null };
+    }
+    const { pair: pick, ...idea } = await this.name(PairedCoinIdeaSchema, system, prompt, opts.tag);
+    const { pair, pairOutcome } = resolveChosenPair(pick, pairing.choices, pairing.fallback);
+    return { idea: tidyIdea(idea), pair, pairOutcome, pick };
+  }
+
+  private async name<T extends z.ZodType>(
+    schema: T,
+    system: Anthropic.TextBlockParam[],
+    prompt: string,
+    tag: SpendTag | undefined,
+  ): Promise<z.infer<T>> {
     const model = live(this.model);
     const res = await this.metered("naming", model, tag, () =>
       this.client.messages.parse({
         model,
         max_tokens: 1024,
-        system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-        output_config: { effort: "low", format: zodOutputFormat(CoinIdeaSchema) },
-        messages: [{ role: "user", content: coinIdeaPrompt(tweet, pair, hint) }],
+        system,
+        output_config: { effort: "low", format: zodOutputFormat(schema) },
+        messages: [{ role: "user", content: prompt }],
       }),
     );
     if (res.stop_reason === "refusal") {
       throw new Error(`Claude refused coin naming: ${res.stop_details?.explanation ?? "no explanation"}`);
     }
     if (!res.parsed_output) throw new Error("Claude returned no parsable coin idea");
-    const idea = res.parsed_output;
-    return { ...idea, name: idea.name.trim().slice(0, NAME_MAX_LEN).trim() };
+    return res.parsed_output;
   }
 
   /**

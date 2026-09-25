@@ -42,6 +42,9 @@ export class BotStatus {
   phase: InstancePhase = "starting";
   mode: BotMode = "dry-run";
   effectiveMode: BotMode = "dry-run";
+  pairSource: InstanceRecord["pairSource"] = "rule";
+  tickerSource: InstanceRecord["tickerSource"] = "punchline";
+  nameSource: InstanceRecord["nameSource"] = "around-ticker";
   imageSource: InstanceRecord["imageSource"] = "rules";
   reuseMissPolicy: InstanceRecord["reuseMissPolicy"] = "fallback";
   settings: InstanceRecord["settings"] = { revision: 0, appliedAt: null, error: null, liveRefused: null };
@@ -84,6 +87,9 @@ export class BotStatus {
   ): void {
     this.mode = settings.mode;
     this.effectiveMode = effectiveMode;
+    this.pairSource = settings.pairSource;
+    this.tickerSource = settings.tickerSource;
+    this.nameSource = settings.nameSource;
     this.imageSource = settings.imageSource;
     this.reuseMissPolicy = settings.reuseMissPolicy;
     this.settings = {
@@ -198,6 +204,9 @@ export class BotStatus {
       phase: this.phase,
       mode: this.mode,
       effectiveMode: this.effectiveMode,
+      pairSource: this.pairSource,
+      tickerSource: this.tickerSource,
+      nameSource: this.nameSource,
       imageSource: this.imageSource,
       reuseMissPolicy: this.reuseMissPolicy,
       settings: { ...this.settings },

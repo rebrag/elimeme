@@ -12,8 +12,8 @@
 import { readFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
 import { matchTweet } from "../src/rules/matcher.js";
-import { LaunchSkipped } from "../src/long/launch.js";
-import type { LaunchImage } from "../src/dashboard/types.js";
+import { failedPair, LaunchSkipped } from "../src/long/launch.js";
+import type { LaunchDecisions, LaunchImage } from "../src/dashboard/types.js";
 import type { TweetEvent, TweetKind } from "../src/feed/types.js";
 
 function arg(name: string): string | undefined {
@@ -81,7 +81,9 @@ async function main(): Promise<void> {
     txHash: string | null;
     tokenAddress: string | null;
     error: string | null;
+    pairSymbol: string;
     image?: LaunchImage;
+    decisions?: LaunchDecisions;
   }) => {
     const finishedAt = new Date();
     app.store.recordLaunch({
@@ -89,7 +91,6 @@ async function main(): Promise<void> {
       tweetUrl: tweet.url,
       handle: tweet.authorHandle,
       ruleId: match.rule.id,
-      pairSymbol: match.rule.pair.symbol,
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       elapsedMs: finishedAt.getTime() - startedAt.getTime(),
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
       txHash: null,
       tokenAddress: null,
       error: (err as Error).message,
+      pairSymbol: failedPair(err, match.rule).symbol,
     });
     app.spend.outcome(tweet.id, "failed", (err as Error).message, dryRun);
     await Promise.all([app.store.flush(), app.spend.flush()]);
@@ -128,7 +130,9 @@ async function main(): Promise<void> {
     txHash: result.txHash,
     tokenAddress: result.tokenAddress,
     error: null,
+    pairSymbol: result.pair.symbol,
     image: result.image,
+    decisions: result.decisions,
   });
   console.log(
     JSON.stringify(

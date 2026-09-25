@@ -7,7 +7,7 @@
  * gmgn.ai, long.xyz, IPFS uploads and the RPC are free; gas is paid in ETH and shown elsewhere.
  */
 import type { ImageMode, RulesConfig } from "./rules.js";
-import type { ImageSource, ReuseMissPolicy } from "../dashboard/types.js";
+import type { ImageSource, PairSource, ReuseMissPolicy, TickerSource } from "../dashboard/types.js";
 
 /** List prices were checked on this date; the dashboard shows it next to every estimate. */
 export const PRICING_AS_OF = "2026-09-23";
@@ -105,12 +105,19 @@ export function imageCallCost(model: string, t: ImageTokens | null): number | nu
 }
 
 /**
- * Rough token counts of the bot's two Claude calls at low effort: the naming call carries the system prompt, the
- * structured-output schema and the tweet; the vision call carries one picture (about 1,400 tokens at 1024x1024).
- * Output includes the model's brief thinking.
+ * Rough token counts of the bot's two Claude calls at low effort: the naming call carries the system prompt (its
+ * size depends on the ticker version), the structured-output schema and the tweet, and answers with 3 or 4
+ * candidates; the vision call carries one picture (about 1,400 tokens at 1024x1024). Output includes the model's
+ * brief thinking.
  */
 export const CALL_TOKENS = {
-  naming: { input: 900, output: 350 },
+  naming: {
+    punchline: { input: 1000, output: 450 },
+    subject: { input: 900, output: 450 },
+    company: { input: 1900, output: 600 },
+  } satisfies Record<TickerSource, { input: number; output: number }>,
+  /** Added to the naming input when Claude picks the pair: the list of pairs on offer. */
+  pairList: 700,
   vision: { input: 1600, output: 150 },
 } as const;
 
@@ -120,9 +127,15 @@ export function textCallCost(model: string, tokens: { input: number; output: num
   return (tokens.input * price.inputPerMTok + tokens.output * price.outputPerMTok) / 1_000_000;
 }
 
-/** One coin-naming call. */
-export function namingCost(claudeModel: string): number | null {
-  return textCallCost(claudeModel, CALL_TOKENS.naming);
+/** One coin-naming call under the given ticker version and pair source. */
+export function namingCost(
+  claudeModel: string,
+  tickerSource: TickerSource = "punchline",
+  pairSource: PairSource = "rule",
+): number | null {
+  const base = CALL_TOKENS.naming[tickerSource];
+  const input = base.input + (pairSource === "namer" ? CALL_TOKENS.pairList : 0);
+  return textCallCost(claudeModel, { input, output: base.output });
 }
 
 /** One picture classification (animal? meme?). */
@@ -223,10 +236,17 @@ function sum(parts: (number | null)[]): number | null {
 }
 
 export function estimateLaunch(
-  settings: { claudeModel: string; imageModel: string; imageSource: ImageSource; reuseMissPolicy: ReuseMissPolicy },
+  settings: {
+    claudeModel: string;
+    imageModel: string;
+    imageSource: ImageSource;
+    reuseMissPolicy: ReuseMissPolicy;
+    tickerSource?: TickerSource | undefined;
+    pairSource?: PairSource | undefined;
+  },
   rules: RulesCostInput | null,
 ): LaunchEstimate {
-  const naming = namingCost(settings.claudeModel);
+  const naming = namingCost(settings.claudeModel, settings.tickerSource, settings.pairSource);
   const vision = visionCost(settings.claudeModel);
   const unknown: string[] = [];
   if (naming === null) unknown.push(settings.claudeModel);

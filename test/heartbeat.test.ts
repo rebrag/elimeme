@@ -98,6 +98,9 @@ describe("heartbeat", () => {
         revision: 3,
         updatedAt: null,
         mode: "live",
+        pairSource: "namer",
+        tickerSource: "company",
+        nameSource: "spelled-joke",
         imageSource: "reuse",
         reuseMissPolicy: "skip",
         reuseMinAthMcap: 1,
@@ -115,6 +118,7 @@ describe("heartbeat", () => {
     const snap = status.snapshot();
     expect(snap.mode).toBe("live");
     expect(snap.effectiveMode).toBe("dry-run");
+    expect(snap).toMatchObject({ pairSource: "namer", tickerSource: "company", nameSource: "spelled-joke" });
     expect(snap.settings).toEqual({
       revision: 3,
       appliedAt: "2026-09-19T10:00:00.000Z",

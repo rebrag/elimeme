@@ -163,7 +163,7 @@ export function App() {
     ? `${data.tokens.length} live${data.summary.failedLaunches > 0 ? ` · ${data.summary.failedLaunches} failed` : ""}`
     : "";
   const settingsHint = settings.view
-    ? `${settings.view.settings.mode} · images: ${settings.view.settings.imageSource === "rules" ? "per rule" : settings.view.settings.imageSource}`
+    ? `${settings.view.settings.mode} · pair ${settings.view.settings.pairSource} · ticker ${settings.view.settings.tickerSource} · name ${settings.view.settings.nameSource} · image ${settings.view.settings.imageSource}`
     : "";
 
   return (

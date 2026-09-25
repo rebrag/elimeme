@@ -1,7 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { LaunchImage } from "../dashboard/types.js";
+import { IMAGE_SOURCES, NAME_SOURCES, PAIR_SOURCES, TICKER_SOURCES } from "../config/decisions.js";
+import type { LaunchDecisions, LaunchImage } from "../dashboard/types.js";
 
 const BorrowedLogoSchema = z.object({
   chain: z.string(),
@@ -22,6 +23,14 @@ export const LaunchImageSchema = z.object({
   reuse: z.object({ queries: z.array(z.string()), borrowed: BorrowedLogoSchema.nullable() }).nullable(),
 }) satisfies z.ZodType<LaunchImage>;
 
+export const LaunchDecisionsSchema = z.object({
+  pair: z.enum(PAIR_SOURCES),
+  ticker: z.enum(TICKER_SOURCES),
+  name: z.enum(NAME_SOURCES),
+  image: z.enum(IMAGE_SOURCES),
+  pairOutcome: z.enum(["rule", "chosen", "fallback"]),
+}) satisfies z.ZodType<LaunchDecisions>;
+
 const LaunchRecordSchema = z.object({
   tweetId: z.string(),
   tweetUrl: z.string(),
@@ -39,6 +48,8 @@ const LaunchRecordSchema = z.object({
   error: z.string().nullable(),
   /** How the picture was chosen; absent on failed launches and on records written before it was kept. */
   image: LaunchImageSchema.optional(),
+  /** The versions that decided the coin; absent on failed launches and on records written before it was kept. */
+  decisions: LaunchDecisionsSchema.optional(),
 });
 export type LaunchRecord = z.infer<typeof LaunchRecordSchema>;
 

@@ -10,6 +10,7 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { DECISION_DEFAULTS, IMAGE_SOURCES, NAME_SOURCES, PAIR_SOURCES, TICKER_SOURCES } from "../config/decisions.js";
 import type { InstanceRecord, InstanceView } from "../dashboard/types.js";
 
 export const HEARTBEAT_MS = 1000;
@@ -95,7 +96,11 @@ export const InstanceRecordSchema = z
     envLive: z.boolean().default(false),
     mode: z.enum(["live", "dry-run", "paused"]).default("dry-run"),
     effectiveMode: z.enum(["live", "dry-run", "paused"]).default("dry-run"),
-    imageSource: z.enum(["rules", "reuse", "cached", "generate", "tweet"]).default("rules"),
+    // Records from bots built before the decision versions existed carry none; they ran the defaults.
+    pairSource: z.enum(PAIR_SOURCES).default(DECISION_DEFAULTS.pair),
+    tickerSource: z.enum(TICKER_SOURCES).default(DECISION_DEFAULTS.ticker),
+    nameSource: z.enum(NAME_SOURCES).default(DECISION_DEFAULTS.name),
+    imageSource: z.enum(IMAGE_SOURCES).default("rules"),
     reuseMissPolicy: z.enum(["skip", "fallback"]).default("fallback"),
     settings: z
       .object({

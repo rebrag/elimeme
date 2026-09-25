@@ -11,9 +11,10 @@ The bot calls the same three long.xyz backend endpoints the web app uses, then s
 1. j7tracker pushes a tweet over its socket feed.
 2. The wallet's rules decide whether it fires and which pair (numeraire) to use.
 3. For a reply or quote, the parent post's text and pictures are looked up so the coin can be about the exchange.
-4. Claude names the coin, proposes tickers, describes a logo scene, and classifies the tweet image (animal? meme?).
-5. The image follows the rule's `image` mode: a fresh gpt-image-1 picture for this tweet, the tweet's own image, or the pre-generated picture for the rule's keyword.
-6. The first available ticker is picked on-chain.
+4. Claude proposes 3 or 4 complete candidates, each a ticker, a name and a logo scene, plus a visual keyword, and classifies the tweet image (animal? meme?).
+   How the ticker word and the name are chosen, and whether Claude also picks the pair, are versions selected in the dashboard (`src/config/decisions.ts`).
+5. The image follows the rule's `image` mode: a fresh gpt-image-1 picture of the launched candidate's scene, the tweet's own image, or the pre-generated picture for the rule's keyword.
+6. The first candidate whose ticker is available on-chain launches, with its own name and scene; a reuse launch takes the candidate whose proven gmgn.ai coin lends the logo.
 7. Image and metadata are uploaded to IPFS through long.xyz, then long.xyz prepares the launch calldata.
 8. In dry-run mode the payload is logged. In live mode the transaction is sent and confirmed.
 
@@ -131,11 +132,13 @@ The dashboard edits the file (see below), keeping its comments and one-line rule
 
 ### Runtime settings
 
-`STATE_DIR/settings.json` holds what the dashboard can change while the bot runs: the mode (`live`, `dry-run`, `paused`), a global image policy, and the tuning knobs that used to be `.env`-only (`REUSE_MIN_ATH_MCAP`, the image timeouts, the Claude and image model names).
+`STATE_DIR/settings.json` holds what the dashboard can change while the bot runs: the mode (`live`, `dry-run`, `paused`), which version decides the pair, the ticker and the name, a global image policy, and the tuning knobs that used to be `.env`-only (`REUSE_MIN_ATH_MCAP`, the image timeouts, the Claude and image model names).
 The file is created from the `.env` values on first run; after that the file wins and the bot applies a change within a second.
 
 - `mode: live` only sends when the process was started with `LIVE=true`, and only after it has taken the machine-wide wallet lock and passed its wallet and Privy checks. A bot started with `LIVE=false` shows the request as refused and keeps dry-running; nothing in a browser can arm it.
-- `imageSource` overrides every rule's `image` mode. The default seed is `reuse` with `reuseMissPolicy: skip`: every coin borrows the logo of the best existing gmgn.ai coin with the same name, and when none qualifies the launch is skipped. Set it to `rules` to go back to per-rule modes.
+- `pairSource`, `tickerSource` and `nameSource` name a version from `src/config/decisions.ts`, each dated and never edited after release, so an earlier behaviour can be brought back from the Settings dialog ("How each coin is decided") and every launch record says which versions made it.
+  `pairSource: namer` lets Claude pick the company the post is about from every available pair, with the rule's pair as fallback.
+- `imageSource` overrides every rule's `image` mode. The default seed is `reuse` with `reuseMissPolicy: skip`: every coin borrows the logo of the best existing gmgn.ai coin named like one of the candidates or whose symbol is a free ticker's word, and when none qualifies the launch is skipped. Set it to `rules` to go back to per-rule modes.
 
 ## Running
 
@@ -155,7 +158,8 @@ npm run dev              # connect to the feed (dry-run unless LIVE=true)
 
 `dry-launch` runs the whole pipeline for a synthetic tweet, including IPFS uploads and the prepare-launch call, and stops before sending unless `LIVE=true`.
 On Windows a multi-line `--text` is cut at the first newline, so pass long posts with `--text-file`.
-`name-probe` only asks Claude for the coin idea, several times, so a naming rule or a new account's pair can be tuned without spending launches.
+`name-probe` only asks Claude for the coin idea, several times, so a naming version or a new account's pair can be tuned without spending launches.
+It takes `--ticker`, `--name` and `--pair-source` to try a version other than the `.env` seeds, and `--show-prompt` prints the composed system prompt.
 Once the dry runs look right, set `LIVE=true` and start `npm run dev`.
 A live start whose checks fail (long.xyz behind a Cloudflare challenge, an RPC blip, a wallet below the minimum) comes up in dry-run with the reason on the Bot panel and retries the checks every minute, going live by itself once they pass.
 Cloudflare in front of api.long.xyz rate-limits the IP and answers requests over the line with a challenge (a 403 with `cf-mitigated: challenge`).

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { formatEther, parseEther } from "viem";
 import { loadEnv, type Env } from "./config/env.js";
+import { loadPairs, pairChoices } from "./config/pairs.js";
 import { loadRules, type RulesConfig } from "./config/rules.js";
 import { ensureRulesFile, resolveRulesFile } from "./config/rules-file.js";
 import {
@@ -95,7 +96,8 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
   const rulesFile = resolveRulesFile(env);
   const seeded = await ensureRulesFile(rulesFile);
   if (seeded !== "existing") log.info({ file: rulesFile, from: seeded }, "rules file created for this wallet");
-  let rules = await loadRules(rulesFile);
+  const [rulesLoaded, pairs] = await Promise.all([loadRules(rulesFile), loadPairs()]);
+  let rules = rulesLoaded;
   const clients = createClients(env.HOT_WALLET_PRIVATE_KEY, env.ROBINHOOD_RPC_URL);
   const api = new LongApi();
   logPacerHolds(log);
@@ -173,11 +175,15 @@ export async function buildApp(opts: BuildOptions = {}): Promise<App> {
     log,
     settings: () => ({
       live: app.effectiveMode() === "live",
+      pairSource: settings.current.pairSource,
+      tickerSource: settings.current.tickerSource,
+      nameSource: settings.current.nameSource,
       imageSource: settings.current.imageSource,
       reuseMissPolicy: settings.current.reuseMissPolicy,
       liveImageTimeoutMs: settings.current.liveImageTimeoutMs,
       generateImageTimeoutMs: settings.current.generateImageTimeoutMs,
     }),
+    pairChoices: pairChoices(pairs),
   });
   return app;
 }

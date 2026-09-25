@@ -19,9 +19,11 @@ import {
   searchWord,
   tokens,
   type GmgnCoin,
+  type MatchTarget,
 } from "../src/brain/reuse.js";
 import { keepsWholeTicker } from "../src/config/ticker-suffixes.js";
 import { BROWSER_USER_AGENT } from "../src/long/constants.js";
+import { tickerCandidates } from "../src/long/factory.js";
 
 function coin(over: Partial<GmgnCoin> & { name: string }): GmgnCoin {
   return {
@@ -39,14 +41,19 @@ function coin(over: Partial<GmgnCoin> & { name: string }): GmgnCoin {
 }
 
 const idea: CoinIdea = {
-  name: "Jensen Huang",
-  ticker: "JENSEN",
-  alternates: ["HUANG", "JHH", "LEATHER"],
+  candidates: [
+    { ticker: "JENSEN", name: "Jensen Huang", imagePrompt: "A cartoon in a leather jacket" },
+    { ticker: "HUANG", name: "Huang Dynasty", imagePrompt: "A dynasty of GPUs" },
+    { ticker: "JHH", name: "JHH Forever", imagePrompt: "Initials on a jacket" },
+    { ticker: "LEATHER", name: "Jacket Wearer", imagePrompt: "A jacket" },
+  ],
   keyword: "leather jacket",
-  imagePrompt: "A cartoon in a leather jacket",
 };
-/** Every candidate free on chain. */
-const target = { name: idea.name, tickers: [idea.ticker, ...idea.alternates] };
+const TICKERS = idea.candidates.map((c) => c.ticker);
+/** Every candidate free on chain, suffixed variants included. */
+const target: MatchTarget = { candidates: idea.candidates, free: tickerCandidates(TICKERS) };
+/** Only these are free. */
+const only = (free: string[]): MatchTarget => ({ candidates: idea.candidates, free });
 
 describe("name normalisation", () => {
   it("lowercases, strips diacritics, a leading $ and punctuation", () => {
@@ -59,41 +66,85 @@ describe("name normalisation", () => {
 });
 
 describe("match", () => {
-  it("matches the exact name or a symbol equal to the compacted name", () => {
-    expect(match(target, coin({ name: "jensen huang" }))).toEqual({ tier: "name" });
+  it("matches a candidate's exact name or a symbol equal to it, naming that candidate's free ticker", () => {
+    expect(match(target, coin({ name: "jensen huang" }))).toEqual({ tier: "name", ticker: "JENSEN", candidate: 0 });
     expect(matchTier(target, coin({ name: "Something", symbol: "JensenHuang" }))).toBe("name");
+    expect(match(target, coin({ name: "Huang Dynasty" }))).toEqual({ tier: "name", ticker: "HUANG", candidate: 1 });
   });
-  it("accepts a name that nests the idea's words when they cover more than half", () => {
+  it("accepts a name that nests the candidate's words when they cover more than half", () => {
     expect(matchTier(target, coin({ name: "Jensen Huang Coin" }))).toBe("name");
     expect(matchTier(target, coin({ name: "Jensen Huang Leather Jacket Club" }))).toBeUndefined();
   });
-  it("rejects a partial overlap and a one-word idea that is only contained", () => {
-    expect(matchTier(target, coin({ name: "Huang Dynasty", symbol: "HD" }))).toBeUndefined();
-    expect(matchTier({ name: "Cybertruck", tickers: ["TRUCK"] }, coin({ name: "Pink Cybertruck" }))).toBeUndefined();
+  it("rejects a partial overlap and a one-word candidate that is only contained", () => {
+    expect(matchTier(target, coin({ name: "Huang Empire", symbol: "HE" }))).toBeUndefined();
+    const truck: MatchTarget = { candidates: [{ ticker: "TRUCK", name: "Cybertruck" }], free: ["TRUCK"] };
+    expect(matchTier(truck, coin({ name: "Pink Cybertruck" }))).toBeUndefined();
+  });
+  it("takes a same-name coin only through a free ticker of its candidate, a suffixed one included", () => {
+    expect(match(only(["HUANG", "JHH"]), coin({ name: "Jensen Huang" }))).toBeUndefined();
+    expect(match(only(["JENSENX", "JHH"]), coin({ name: "Jensen Huang" }))).toEqual({
+      tier: "name",
+      ticker: "JENSENX",
+      candidate: 0,
+    });
+    expect(match(only(["HUANGIO"]), coin({ name: "Huang Dynasty", symbol: "DYN" }))).toEqual({
+      tier: "name",
+      ticker: "HUANGIO",
+      candidate: 1,
+    });
   });
   it("falls back to a free ticker of at least three letters, naming the one the launch must take", () => {
     expect(match(target, coin({ name: "Leather Man", symbol: "JENSEN" }))).toEqual({
       tier: "ticker",
       ticker: "JENSEN",
+      candidate: 0,
     });
-    expect(match(target, coin({ name: "Leather Man", symbol: "JHH" }))).toEqual({ tier: "ticker", ticker: "JHH" });
-    expect(match({ name: "Cybertruck", tickers: ["CT"] }, coin({ name: "Cat", symbol: "CT" }))).toBeUndefined();
+    expect(match(target, coin({ name: "Leather Man", symbol: "JHH" }))).toEqual({
+      tier: "ticker",
+      ticker: "JHH",
+      candidate: 2,
+    });
+    const short: MatchTarget = { candidates: [{ ticker: "CT", name: "Cybertruck" }], free: ["CT"] };
+    expect(match(short, coin({ name: "Cat", symbol: "CT" }))).toBeUndefined();
   });
   it("never matches a symbol whose ticker is taken on chain", () => {
-    const taken = { name: idea.name, tickers: ["HUANG", "LEATHER"] };
+    const taken = only(["HUANG", "LEATHER"]);
     expect(match(taken, coin({ name: "Leather Man", symbol: "JENSEN" }))).toBeUndefined();
-    expect(match(taken, coin({ name: "Leather Man", symbol: "HUANG" }))).toEqual({ tier: "ticker", ticker: "HUANG" });
-    expect(match(taken, coin({ name: "Jensen Huang", symbol: "JENSEN" }))).toEqual({ tier: "name" });
+    expect(match(taken, coin({ name: "Leather Man", symbol: "HUANG" }))).toEqual({
+      tier: "ticker",
+      ticker: "HUANG",
+      candidate: 1,
+    });
   });
   it("matches a suffixed free ticker only against that exact symbol", () => {
-    const suffixed = { name: "Long Story", tickers: ["LONGX"] };
+    const suffixed: MatchTarget = { candidates: [{ ticker: "LONG", name: "Long Story" }], free: ["LONGX"] };
     expect(match(suffixed, coin({ name: "Longer", symbol: "LONG" }))).toBeUndefined();
-    expect(match(suffixed, coin({ name: "Longer", symbol: "LONGX" }))).toEqual({ tier: "ticker", ticker: "LONGX" });
+    expect(match(suffixed, coin({ name: "Longer", symbol: "LONGX" }))).toEqual({
+      tier: "ticker",
+      ticker: "LONGX",
+      candidate: 0,
+    });
   });
-  it("searches the ticker's word, the name run together, then the alternates, once each", () => {
-    expect(searchQueries(idea)).toEqual(["jensen", "jensenhuang", "huang", "jhh", "leather"]);
-    expect(searchQueries({ name: "Jensen", ticker: "JENSEN", alternates: ["JJ", "jensen"] })).toEqual(["jensen"]);
-    expect(searchQueries({ name: "Did It Again", ticker: "DIDITAGAIN", alternates: ["AGAIN"] })).toEqual([
+  it("searches each candidate's ticker word then its name run together, once each", () => {
+    expect(searchQueries(idea)).toEqual([
+      "jensen",
+      "jensenhuang",
+      "huang",
+      "huangdynasty",
+      "jhh",
+      "jhhforever",
+      "leather",
+      "jacketwearer",
+    ]);
+    expect(
+      searchQueries({
+        candidates: [
+          { name: "Jensen", ticker: "JENSEN" },
+          { name: "jensen", ticker: "JJ" },
+        ],
+      }),
+    ).toEqual(["jensen"]);
+    expect(searchQueries({ candidates: [{ name: "Did It Again", ticker: "DIDITAGAIN" }] })).toEqual([
       "again",
       "diditagain",
     ]);
@@ -135,17 +186,22 @@ describe("rankCandidates", () => {
   ];
   it("prefers name matches by all-time-high, then ticker matches, and drops the rest", () => {
     const ranked = rankCandidates(target, coins, 25_000);
-    expect(ranked.map((r) => [r.coin.name, r.tier, r.ticker, r.ath])).toEqual([
-      ["Jensen Huang Coin", "name", null, 900_000],
-      ["JENSEN HUANG", "name", null, 400_000],
-      ["Jensen Huang", "name", null, 30_000],
-      ["Leather Jacket", "ticker", "JENSEN", 5_000_000],
+    expect(ranked.map((r) => [r.coin.name, r.tier, r.ticker, r.candidate, r.ath])).toEqual([
+      ["Jensen Huang Coin", "name", "JENSEN", 0, 900_000],
+      ["JENSEN HUANG", "name", "JENSEN", 0, 400_000],
+      ["Jensen Huang", "name", "JENSEN", 0, 30_000],
+      ["Leather Jacket", "ticker", "JENSEN", 0, 5_000_000],
     ]);
   });
-  it("drops a ticker match once that ticker is taken on chain", () => {
-    const ranked = rankCandidates({ name: idea.name, tickers: ["HUANG", "JHH"] }, coins, 25_000);
-    expect(ranked.map((r) => r.coin.name)).toEqual(["Jensen Huang Coin", "JENSEN HUANG", "Jensen Huang"]);
-    expect(rejectReason({ name: idea.name, tickers: ["HUANG"] }, coins[2]!, 25_000)).toBe("no-match");
+  it("drops a ticker match once that ticker is taken on chain, and moves a same-name coin to a suffixed one", () => {
+    const ranked = rankCandidates(only(["HUANG", "JHH", "JENSENAI"]), coins, 25_000);
+    expect(ranked.map((r) => [r.coin.name, r.ticker])).toEqual([
+      ["Jensen Huang Coin", "JENSENAI"],
+      ["JENSEN HUANG", "JENSENAI"],
+      ["Jensen Huang", "JENSENAI"],
+    ]);
+    expect(rejectReason(only(["HUANG"]), coins[2]!, 25_000)).toBe("no-match");
+    expect(rejectReason(only(["HUANG"]), coins[1]!, 25_000)).toBe("no-match");
   });
   it("explains each rejection", () => {
     expect(rejectReason(target, coins[3]!, 25_000)).toBe("no-logo");
@@ -205,9 +261,9 @@ describe("GmgnLogoFinder", () => {
     };
   }
 
-  const ALL_QUERIES = ["jensen", "jensenhuang", "huang", "jhh", "leather"];
+  const ALL_QUERIES = searchQueries(idea);
   /** The idea with every candidate free on chain. */
-  const allFree = { ...idea, free: Promise.resolve(target.tickers) };
+  const allFree = { ...idea, free: Promise.resolve(target.free) };
 
   it("searches every handle, downloads the best logo, keeps a copy, and says what it borrowed", async () => {
     const requests: { url: string; init: RequestInit }[] = [];
@@ -229,17 +285,13 @@ describe("GmgnLogoFinder", () => {
       name: "Jensen Huang Coin",
       symbol: "JENSENHUANGCOIN",
       tier: "name",
-      ticker: null,
+      ticker: "JENSEN",
       athMarketCapUsd: 100_000,
       holders: 321,
       logoUrl: "https://gmgn.ai/external-res/JensenHuangCoin_v2.webp",
     });
     expect(requests.map((r) => r.url)).toEqual([
-      `${GMGN_SEARCH_URL}?q=jensen`,
-      `${GMGN_SEARCH_URL}?q=jensenhuang`,
-      `${GMGN_SEARCH_URL}?q=huang`,
-      `${GMGN_SEARCH_URL}?q=jhh`,
-      `${GMGN_SEARCH_URL}?q=leather`,
+      ...ALL_QUERIES.map((q) => `${GMGN_SEARCH_URL}?q=${q}`),
       "https://gmgn.ai/external-res/JensenHuangCoin_v2.webp",
     ]);
     const headers = requests[0]?.init.headers as Record<string, string>;

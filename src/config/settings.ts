@@ -13,23 +13,20 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { BotMode, ImageSource, ReuseMissPolicy, Settings, SettingsSeeds } from "../dashboard/types.js";
+import { IMAGE_SOURCES, NAME_SOURCES, PAIR_SOURCES, TICKER_SOURCES } from "./decisions.js";
 import type { Env } from "./env.js";
 import type { ImageMode } from "./rules.js";
 
 export const BOT_MODES = ["live", "dry-run", "paused"] as const satisfies readonly BotMode[];
-export const IMAGE_SOURCES = [
-  "rules",
-  "reuse",
-  "cached",
-  "generate",
-  "tweet",
-] as const satisfies readonly ImageSource[];
 export const REUSE_MISS_POLICIES = ["skip", "fallback"] as const satisfies readonly ReuseMissPolicy[];
 
 const positiveInt = z.number().int().positive();
 
 const Fields = {
   mode: z.enum(BOT_MODES),
+  pairSource: z.enum(PAIR_SOURCES),
+  tickerSource: z.enum(TICKER_SOURCES),
+  nameSource: z.enum(NAME_SOURCES),
   imageSource: z.enum(IMAGE_SOURCES),
   reuseMissPolicy: z.enum(REUSE_MISS_POLICIES),
   reuseMinAthMcap: z.number().nonnegative(),
@@ -61,6 +58,9 @@ const SEED_KEYS = Object.keys(Fields) as (keyof SettingsSeeds)[];
 export function seedsFromEnv(env: Env): SettingsSeeds {
   return {
     mode: env.LIVE ? "live" : "dry-run",
+    pairSource: env.PAIR_SOURCE,
+    tickerSource: env.TICKER_SOURCE,
+    nameSource: env.NAME_SOURCE,
     imageSource: env.IMAGE_SOURCE,
     reuseMissPolicy: env.REUSE_MISS_POLICY,
     reuseMinAthMcap: env.REUSE_MIN_ATH_MCAP,

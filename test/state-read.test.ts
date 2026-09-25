@@ -126,6 +126,38 @@ describe("readState", () => {
     const [record] = (await readState(dir)).launches;
     expect(record?.image?.reuse?.borrowed?.ticker).toBeNull();
     expect(record?.image?.reuse?.borrowed?.symbol).toBe("XCN");
+    expect(record?.decisions).toBeUndefined();
+  });
+
+  it("keeps which versions decided a launch", async () => {
+    const store = new StateStore(dir);
+    await store.load();
+    const decisions = {
+      pair: "namer" as const,
+      ticker: "company" as const,
+      name: "spelled-joke" as const,
+      image: "reuse" as const,
+      pairOutcome: "chosen" as const,
+    };
+    store.recordLaunch({
+      tweetId: "3",
+      tweetUrl: "https://x.com/a/status/3",
+      handle: "a",
+      ruleId: "r",
+      pairSymbol: "OPENAIx1L",
+      name: "Cat GPT",
+      ticker: "CATGPT",
+      dryRun: false,
+      txHash: "0x1",
+      tokenAddress: "0x3",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:01.000Z",
+      elapsedMs: 1000,
+      error: null,
+      decisions,
+    });
+    await store.flush();
+    expect((await readState(dir)).launches[0]?.decisions).toEqual(decisions);
   });
 
   it("throws on a malformed file rather than pretending it is empty", async () => {

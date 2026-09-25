@@ -65,25 +65,49 @@ export class LaunchFactory implements TickerReader {
   }
 }
 
+/** Appended to a candidate's ticker when the word itself is taken, longest first so `candidateIndex` is exact. */
+export const FREE_TICKER_SUFFIXES = ["X", "XX", "XXX", "IO", "AI", "COIN"] as const;
+
 /**
- * Ordered candidate list: primary, alternates, then primary with short suffixes.
- * Invalid tickers are dropped; duplicates removed; length capped at 15.
+ * Ordered candidate list: every candidate's ticker in the order given, then each with the short suffixes in the
+ * same order, so any candidate can still launch when its word is taken. Invalid tickers are dropped, duplicates
+ * removed, length capped at 15.
  */
-export function tickerCandidates(primary: string, alternates: string[]): string[] {
+export function tickerCandidates(tickers: string[]): string[] {
   const out: string[] = [];
   const push = (raw: string) => {
     const t = normalizeTicker(raw);
     if (t && !out.includes(t)) out.push(t);
   };
-  push(primary);
-  for (const a of alternates) push(a);
-  const base = normalizeTicker(primary) ?? out[0];
-  if (base) {
-    for (const suffix of ["X", "XX", "XXX", "IO", "AI", "COIN"]) {
-      push((base + suffix).slice(0, TICKER_MAX_LEN));
-    }
+  for (const t of tickers) push(t);
+  const bases = [...out];
+  for (const base of bases) {
+    for (const suffix of FREE_TICKER_SUFFIXES) push((base + suffix).slice(0, TICKER_MAX_LEN));
   }
   return out;
+}
+
+/**
+ * Which of the candidates a ticker from `tickerCandidates` belongs to: the exact one, else the one it is a suffixed
+ * form of (the longest base wins, so PINKX with PINK and PINKX both offered is PINKX's own). Falls back to the
+ * first candidate, which only a ticker from outside the list could reach.
+ */
+export function candidateIndex(ticker: string, tickers: string[]): number {
+  const normalized = tickers.map((t) => normalizeTicker(t));
+  const exact = normalized.indexOf(ticker);
+  if (exact >= 0) return exact;
+  let best = -1;
+  let bestLength = 0;
+  normalized.forEach((base, i) => {
+    if (!base || base.length <= bestLength || !ticker.startsWith(base)) return;
+    const suffix = ticker.slice(base.length);
+    const suffixed = FREE_TICKER_SUFFIXES.some((s) => (base + s).slice(0, TICKER_MAX_LEN) === base + suffix);
+    if (suffixed) {
+      best = i;
+      bestLength = base.length;
+    }
+  });
+  return best >= 0 ? best : 0;
 }
 
 export interface FreeTickers {
@@ -97,11 +121,9 @@ export interface FreeTickers {
  * Which ticker candidates are free on chain, in one multicall. The launch takes `free[0]` unless a borrowed logo
  * names another free candidate. Throws when nothing is valid or nothing is free.
  */
-export async function freeTickers(reader: TickerReader, primary: string, alternates: string[]): Promise<FreeTickers> {
-  const candidates = tickerCandidates(primary, alternates);
-  if (candidates.length === 0) {
-    throw new Error(`no valid ticker candidates from "${primary}" / ${alternates.join(",")}`);
-  }
+export async function freeTickers(reader: TickerReader, tickers: string[]): Promise<FreeTickers> {
+  const candidates = tickerCandidates(tickers);
+  if (candidates.length === 0) throw new Error(`no valid ticker candidates from ${tickers.join(", ")}`);
   const avail = await reader.availability(candidates);
   const [first, ...rest] = candidates.filter((c) => avail.get(c));
   if (first === undefined) throw new Error(`all ticker candidates taken or reserved: ${candidates.join(", ")}`);

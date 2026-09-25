@@ -14,7 +14,9 @@ describe("pricing", () => {
   it("prices a Claude call from the model's list rates", () => {
     expect(textCallCost("claude-sonnet-5", { input: 1_000_000, output: 0 })).toBe(2);
     expect(textCallCost("claude-opus-5", { input: 0, output: 1_000_000 })).toBe(25);
-    expect(namingCost("claude-sonnet-5")).toBeCloseTo((900 * 2 + 350 * 10) / 1_000_000, 6);
+    expect(namingCost("claude-sonnet-5")).toBeCloseTo((1000 * 2 + 450 * 10) / 1_000_000, 6);
+    expect(namingCost("claude-sonnet-5", "subject")).toBeCloseTo((900 * 2 + 450 * 10) / 1_000_000, 6);
+    expect(namingCost("claude-sonnet-5", "company", "namer")).toBeCloseTo((2600 * 2 + 600 * 10) / 1_000_000, 6);
     expect(visionCost("claude-haiku-4-5")).toBeCloseTo(
       (CALL_TOKENS.vision.input * 1 + CALL_TOKENS.vision.output * 5) / 1_000_000,
       6,

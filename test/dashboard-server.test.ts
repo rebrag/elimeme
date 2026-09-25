@@ -28,6 +28,9 @@ import { record } from "./helpers/instance.js";
 const pairs = await loadPairs();
 const seeds: SettingsSeeds = {
   mode: "dry-run",
+  pairSource: "rule",
+  tickerSource: "punchline",
+  nameSource: "around-ticker",
   imageSource: "reuse",
   reuseMissPolicy: "skip",
   reuseMinAthMcap: 25_000,
@@ -480,6 +483,25 @@ describe("dashboard API", () => {
     });
     expect(invalid.status).toBe(400);
     expect((await invalid.json()) as unknown).toMatchObject({ code: "invalid_settings" });
+
+    const versions = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 1, patch: { tickerSource: "company", pairSource: "namer" } }),
+    });
+    expect(versions.status).toBe(200);
+    expect(((await versions.json()) as SettingsView).settings).toMatchObject({
+      revision: 2,
+      tickerSource: "company",
+      pairSource: "namer",
+      nameSource: "around-ticker",
+    });
+    const unknownVersion = await app.request("/api/settings", {
+      method: "PUT",
+      headers: json,
+      body: JSON.stringify({ revision: 2, patch: { nameSource: "judge" } }),
+    });
+    expect(unknownVersion.status).toBe(400);
     expect((await app.request("/api/settings", { method: "PUT", body: "{}" })).status).toBe(403);
   });
 

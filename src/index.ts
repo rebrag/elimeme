@@ -10,7 +10,7 @@ import type { Settings } from "./dashboard/types.js";
 import { ensureTracked, J7Accounts } from "./feed/j7accounts.js";
 import { J7Feed } from "./feed/j7tracker.js";
 import { matchTweet } from "./rules/matcher.js";
-import { LaunchSkipped } from "./long/launch.js";
+import { failedPair, LaunchSkipped } from "./long/launch.js";
 import { stampFile, watchFile } from "./runtime/file-watch.js";
 import { startHeartbeat } from "./runtime/heartbeat.js";
 import { registryDir } from "./runtime/registry.js";
@@ -273,6 +273,9 @@ async function main(): Promise<void> {
         revision: next.revision,
         mode: next.mode,
         effectiveMode: app.effectiveMode(),
+        pairSource: next.pairSource,
+        tickerSource: next.tickerSource,
+        nameSource: next.nameSource,
         imageSource: next.imageSource,
         reuseMissPolicy: next.reuseMissPolicy,
         liveRefused: refused,
@@ -384,7 +387,7 @@ async function main(): Promise<void> {
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: rule.pair.symbol,
+        pairSymbol: result.pair.symbol,
         name: result.name,
         ticker: result.ticker,
         dryRun: result.dryRun,
@@ -395,6 +398,7 @@ async function main(): Promise<void> {
         elapsedMs: finishedAt.getTime() - startedAt.getTime(),
         error: null,
         image: result.image,
+        decisions: result.decisions,
       });
       log.info(
         { timings: result.timings, feedLagMs: startedAt.getTime() - tweet.receivedAt.getTime() },
@@ -418,7 +422,7 @@ async function main(): Promise<void> {
         tweetUrl: tweet.url,
         handle: tweet.authorHandle,
         ruleId: rule.id,
-        pairSymbol: rule.pair.symbol,
+        pairSymbol: failedPair(err, rule).symbol,
         name: "",
         ticker: "",
         dryRun: mode !== "live",
