@@ -1,6 +1,26 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { LaunchImage } from "../dashboard/types.js";
+
+const BorrowedLogoSchema = z.object({
+  chain: z.string(),
+  address: z.string().nullable(),
+  name: z.string(),
+  symbol: z.string(),
+  tier: z.enum(["name", "ticker"]),
+  /** Absent on records written before the launch took its ticker from the borrowed coin. */
+  ticker: z.string().nullable().default(null),
+  athMarketCapUsd: z.number(),
+  holders: z.number(),
+  logoUrl: z.string(),
+});
+
+export const LaunchImageSchema = z.object({
+  mode: z.enum(["reuse", "cached", "generate", "tweet"]),
+  source: z.enum(["tweet", "generated", "remixed", "cached", "fallback", "reused"]),
+  reuse: z.object({ queries: z.array(z.string()), borrowed: BorrowedLogoSchema.nullable() }).nullable(),
+}) satisfies z.ZodType<LaunchImage>;
 
 const LaunchRecordSchema = z.object({
   tweetId: z.string(),
@@ -17,6 +37,8 @@ const LaunchRecordSchema = z.object({
   finishedAt: z.string(),
   elapsedMs: z.number(),
   error: z.string().nullable(),
+  /** How the picture was chosen; absent on failed launches and on records written before it was kept. */
+  image: LaunchImageSchema.optional(),
 });
 export type LaunchRecord = z.infer<typeof LaunchRecordSchema>;
 
@@ -112,6 +134,12 @@ export class StateStore {
 
   get launches(): readonly LaunchRecord[] {
     return this.state.launches;
+  }
+
+  /** Replaces the launch log wholesale, for one-off repairs such as backfills; the caller keeps the order. */
+  replaceLaunches(launches: LaunchRecord[]): void {
+    this.state.launches = launches;
+    this.scheduleWrite();
   }
 
   /** Serialize writes; atomic via temp file + rename. */

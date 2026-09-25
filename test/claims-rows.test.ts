@@ -11,8 +11,8 @@ function token(ticker: string, unclaimedUsd: number | null, raw: string, claim: 
     name: ticker,
     imageUrl: "",
     pair: { symbol: "TSLA", name: "Tesla", address, decimals: 18 },
-    links: { tweet: "", long: "", explorer: "", x: null },
-    launch: { txHash: null, startedAt: "2026-01-01T00:00:00Z", handle: "a", gasWei: null, origin: "bot" },
+    links: { tweet: "", long: "", explorer: "", x: null, logoSource: null },
+    launch: { txHash: null, startedAt: "2026-01-01T00:00:00Z", handle: "a", gasWei: null, origin: "bot", image: null },
     market: null,
     fees: {
       available: true,

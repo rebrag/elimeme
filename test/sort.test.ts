@@ -18,8 +18,15 @@ function token(over: {
     name: `${over.ticker} coin`,
     imageUrl: "",
     pair: { symbol: "TSLA", name: "Tesla", address, decimals: 18 },
-    links: { tweet: "https://x.com/a/status/1", long: "", explorer: "", x: null },
-    launch: { txHash: null, startedAt: over.startedAt, handle: "a", gasWei: over.gasWei ?? null, origin: "bot" },
+    links: { tweet: "https://x.com/a/status/1", long: "", explorer: "", x: null, logoSource: null },
+    launch: {
+      txHash: null,
+      startedAt: over.startedAt,
+      handle: "a",
+      gasWei: over.gasWei ?? null,
+      origin: "bot",
+      image: null,
+    },
     market:
       over.marketCapUsd === undefined
         ? null

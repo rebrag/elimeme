@@ -4,6 +4,7 @@ import { browserFetch } from "../http.js";
 import { BROWSER_USER_AGENT } from "../long/constants.js";
 import type { Logger } from "../logger.js";
 import type { CoinIdea } from "./claude.js";
+import type { BorrowedLogo } from "../dashboard/types.js";
 import { live, type Live } from "../config/settings.js";
 import { keepsWholeTicker } from "../config/ticker-suffixes.js";
 import { extensionFor, saveImage, slug, type ImageBytes } from "./images.js";
@@ -19,6 +20,11 @@ import { extensionFor, saveImage, slug, type ImageBytes } from "./images.js";
  */
 export const GMGN_SEARCH_URL = "https://gmgn.ai/vas/api/v1/search_v3";
 const GMGN_REFERER = "https://gmgn.ai/";
+
+/** gmgn's page for one coin; `chain` is gmgn's own id (`sol`, `bsc`, `robinhood`, ...). */
+export function gmgnCoinUrl(chain: string, address: string): string {
+  return `https://gmgn.ai/${encodeURIComponent(chain)}/token/${encodeURIComponent(address)}`;
+}
 
 /** gmgn sends money amounts as decimal strings and counts as numbers; accept both, unparseable becomes 0. */
 const numeric = z
@@ -64,13 +70,24 @@ export function parseSearch(json: unknown): GmgnCoin[] {
 
 // ---- matching and ranking (pure) ----
 
+/** What gets searched: the ticker's word, the name, and the alternates' words. */
 export type NameLike = Pick<CoinIdea, "name" | "ticker"> & { alternates?: string[] | undefined };
+/** What a coin is matched against: the name, and only the tickers the launch could actually use. */
+export interface MatchTarget {
+  name: string;
+  /** Ticker candidates free on chain, in preference order. A symbol match outside this list is no match. */
+  tickers: string[];
+}
 export type MatchTier = "name" | "ticker";
+/** A same-name coin, or a coin whose symbol (or name) is one of the free tickers, which the launch then takes. */
+export type Match = { tier: "name" } | { tier: "ticker"; ticker: string };
 export type RejectReason = "no-match" | "no-logo" | "honeypot" | "below-ath";
 
 export interface Ranked {
   coin: GmgnCoin;
   tier: MatchTier;
+  /** The free ticker the coin's symbol matched; null on a name match. */
+  ticker: string | null;
   ath: number;
 }
 
@@ -137,34 +154,42 @@ export function searchQueries(idea: NameLike, keepWhole?: (t: string) => boolean
 }
 
 /**
- * `name`   the coin's name or symbol is the idea's name, or their word sets nest with the smaller side covering
+ * `name`   the coin's name or symbol is the target's name, or their word sets nest with the smaller side covering
  *          more than half of the larger ("Jensen Huang" ~ "Jensen Huang Coin"); a one-word name needs an exact match.
- * `ticker` the coin's symbol or name is the ticker's word (or an alternate's). What was actually searched, but
- *          looser than a same-name coin, so a fallback tier.
+ * `ticker` the coin's symbol or name is the word of one of the free tickers, which the launch then takes so the
+ *          picture and the ticker agree. Looser than a same-name coin, so a fallback tier.
  */
-export function matchTier(idea: NameLike, coin: GmgnCoin, keepWhole?: (t: string) => boolean): MatchTier | undefined {
-  const n = compact(idea.name);
+export function match(target: MatchTarget, coin: GmgnCoin, keepWhole?: (t: string) => boolean): Match | undefined {
+  const n = compact(target.name);
   const cn = compact(coin.name);
   const cs = compact(coin.symbol);
-  if (n && (cn === n || cs === n)) return "name";
-  const a = tokens(idea.name);
+  if (n && (cn === n || cs === n)) return { tier: "name" };
+  const a = tokens(target.name);
   const b = tokens(coin.name);
   if (a.length > 0 && b.length > 0) {
     const [small, large] = a.length <= b.length ? [a, b] : [b, a];
     const largeSet = new Set(large);
     const shared = small.filter((w) => largeSet.has(w)).length;
-    if (shared === small.length && shared * 2 > large.length) return "name";
+    if (shared === small.length && shared * 2 > large.length) return { tier: "name" };
   }
-  for (const handle of [idea.ticker, ...(idea.alternates ?? [])]) {
-    const w = searchWord(handle, idea.name, keepWhole);
-    if (w.length >= 3 && (cs === w || cn === w)) return "ticker";
+  for (const ticker of target.tickers) {
+    const w = searchWord(ticker, target.name, keepWhole);
+    if (w.length >= 3 && (cs === w || cn === w)) return { tier: "ticker", ticker };
   }
   return undefined;
 }
 
+export function matchTier(
+  target: MatchTarget,
+  coin: GmgnCoin,
+  keepWhole?: (t: string) => boolean,
+): MatchTier | undefined {
+  return match(target, coin, keepWhole)?.tier;
+}
+
 /** Why a coin is unusable, or undefined when it is eligible. */
-export function rejectReason(idea: NameLike, coin: GmgnCoin, minAth: number): RejectReason | undefined {
-  if (matchTier(idea, coin) === undefined) return "no-match";
+export function rejectReason(target: MatchTarget, coin: GmgnCoin, minAth: number): RejectReason | undefined {
+  if (match(target, coin) === undefined) return "no-match";
   if (!coin.logo?.trim()) return "no-logo";
   if (coin.is_honeypot === true) return "honeypot";
   if ((coin.ath_market_cap ?? 0) < minAth) return "below-ath";
@@ -172,17 +197,18 @@ export function rejectReason(idea: NameLike, coin: GmgnCoin, minAth: number): Re
 }
 
 /** Eligible coins, best first: name matches before ticker matches, then the highest all-time-high market cap. */
-export function rankCandidates(idea: NameLike, coins: GmgnCoin[], minAth: number): Ranked[] {
+export function rankCandidates(target: MatchTarget, coins: GmgnCoin[], minAth: number): Ranked[] {
   const byLogo = new Map<string, Ranked & { index: number }>();
   coins.forEach((coin, index) => {
-    if (rejectReason(idea, coin, minAth) !== undefined) return;
-    const tier = matchTier(idea, coin) as MatchTier;
-    const entry = { coin, tier, ath: coin.ath_market_cap ?? 0, index };
+    if (rejectReason(target, coin, minAth) !== undefined) return;
+    const m = match(target, coin) as Match;
+    const ticker = m.tier === "ticker" ? m.ticker : null;
+    const entry = { coin, tier: m.tier, ticker, ath: coin.ath_market_cap ?? 0, index };
     const logo = coin.logo!.trim();
     const prev = byLogo.get(logo);
     if (!prev || better(entry, prev) < 0) byLogo.set(logo, entry);
   });
-  return [...byLogo.values()].sort(better).map(({ coin, tier, ath }) => ({ coin, tier, ath }));
+  return [...byLogo.values()].sort(better).map(({ coin, tier, ticker, ath }) => ({ coin, tier, ticker, ath }));
 }
 
 function better(a: Ranked & { index: number }, b: Ranked & { index: number }): number {
@@ -193,11 +219,48 @@ function better(a: Ranked & { index: number }, b: Ranked & { index: number }): n
   return a.index - b.index;
 }
 
+/** The launch record's view of the coin a logo was copied from. */
+export function borrowedFrom({ coin, tier, ticker, ath }: Ranked): BorrowedLogo {
+  return {
+    chain: coin.chain,
+    address: coin.address,
+    name: coin.name,
+    symbol: coin.symbol,
+    tier,
+    ticker,
+    athMarketCapUsd: ath,
+    holders: coin.holder_count ?? 0,
+    logoUrl: coin.logo!.trim(),
+  };
+}
+
 // ---- the service ----
 
+/** What a reuse search found, kept for the launch record whether or not a logo came of it. */
+export interface ReuseOutcome {
+  /** The copied logo; undefined when nothing qualified or the search or download failed. */
+  image?: ImageBytes;
+  /** The words searched, in order; empty when the search failed before it started. */
+  queries: string[];
+  /** The coin the logo was copied from; null without `image`. */
+  borrowed: BorrowedLogo | null;
+}
+
+/** What a reuse search is given: the words to search, and the tickers a match may name. */
+export interface ReuseTarget extends NameLike {
+  /**
+   * The ticker candidates free on chain, in preference order. Awaited alongside the searches, so the chain check
+   * and the gmgn queries overlap. A rejection counts as a miss.
+   */
+  free: Promise<string[]>;
+}
+
 export interface LogoFinder {
-  /** The best-selling existing coin's logo for this idea, or undefined when nothing qualifies. Never throws. */
-  findLogo(idea: CoinIdea, tweetId: string): Promise<ImageBytes | undefined>;
+  /**
+   * The best-selling existing coin's logo for this idea, and what was searched to find it. On a ticker match the
+   * borrowed coin names the free ticker the launch must use. Never throws.
+   */
+  findLogo(target: ReuseTarget, tweetId: string): Promise<ReuseOutcome>;
 }
 
 export class GmgnLogoFinder implements LogoFinder {
@@ -264,22 +327,30 @@ export class GmgnLogoFinder implements LogoFinder {
     return { queries, coins: [...byKey.values()] };
   }
 
-  async findLogo(idea: CoinIdea, tweetId: string): Promise<ImageBytes | undefined> {
+  async findLogo(target: ReuseTarget, tweetId: string): Promise<ReuseOutcome> {
     const started = Date.now();
     const deadline = started + live(this.timeoutMs);
     const remaining = () => Math.max(1, deadline - Date.now());
-    let query: string[] = [idea.name];
+    // Known before any request goes out, so a failed search still records what it tried.
+    let queries: string[] = [];
     try {
-      const { queries, coins } = await this.searchAll(idea, AbortSignal.timeout(remaining()));
-      query = queries;
-      const ranked = rankCandidates(idea, coins, live(this.minAthMcap));
+      queries = searchQueries(target);
+      // Both awaited at once: the chain check overlaps the searches, and a rejection is handled from the start.
+      const [{ coins }, free] = await Promise.all([
+        this.searchAll(target, AbortSignal.timeout(remaining())),
+        target.free,
+      ]);
+      const ranked = rankCandidates({ name: target.name, tickers: free }, coins, live(this.minAthMcap));
       const pick = ranked[0];
       if (!pick) {
-        this.log.info({ tweetId, query, candidates: coins.length, ms: Date.now() - started }, "no reusable logo");
-        return undefined;
+        this.log.info(
+          { tweetId, query: queries, free, candidates: coins.length, ms: Date.now() - started },
+          "no reusable logo",
+        );
+        return { queries, borrowed: null };
       }
-      const logo = pick.coin.logo!.trim();
-      const { bytes, mime } = await this.download(logo, AbortSignal.timeout(remaining()));
+      const borrowed = borrowedFrom(pick);
+      const { bytes, mime } = await this.download(borrowed.logoUrl, AbortSignal.timeout(remaining()));
       const ext = extensionFor(mime);
       try {
         await saveImage(this.reusedPath(tweetId, ext), bytes);
@@ -289,27 +360,33 @@ export class GmgnLogoFinder implements LogoFinder {
       this.log.info(
         {
           tweetId,
-          query,
+          query: queries,
+          free,
           candidates: coins.length,
           eligible: ranked.length,
           pick: {
-            chain: pick.coin.chain,
-            name: pick.coin.name,
-            symbol: pick.coin.symbol,
-            tier: pick.tier,
-            ath: pick.ath,
-            holders: pick.coin.holder_count ?? 0,
-            logo,
+            chain: borrowed.chain,
+            address: borrowed.address,
+            name: borrowed.name,
+            symbol: borrowed.symbol,
+            tier: borrowed.tier,
+            ticker: borrowed.ticker,
+            ath: borrowed.athMarketCapUsd,
+            holders: borrowed.holders,
+            logo: borrowed.logoUrl,
           },
           bytes: bytes.length,
           ms: Date.now() - started,
         },
         "logo reused",
       );
-      return { bytes, mime, filename: `${slug(tweetId)}.${ext}`, source: "reused" };
+      return { image: { bytes, mime, filename: `${slug(tweetId)}.${ext}`, source: "reused" }, queries, borrowed };
     } catch (err) {
-      this.log.warn({ tweetId, query, err: (err as Error).message, ms: Date.now() - started }, "logo reuse failed");
-      return undefined;
+      this.log.warn(
+        { tweetId, query: queries, err: (err as Error).message, ms: Date.now() - started },
+        "logo reuse failed",
+      );
+      return { queries, borrowed: null };
     }
   }
 }

@@ -8,6 +8,8 @@ import {
   GMGN_SEARCH_URL,
   GmgnLogoFinder,
   compact,
+  gmgnCoinUrl,
+  match,
   matchTier,
   normalizeName,
   parseSearch,
@@ -43,6 +45,8 @@ const idea: CoinIdea = {
   keyword: "leather jacket",
   imagePrompt: "A cartoon in a leather jacket",
 };
+/** Every candidate free on chain. */
+const target = { name: idea.name, tickers: [idea.ticker, ...idea.alternates] };
 
 describe("name normalisation", () => {
   it("lowercases, strips diacritics, a leading $ and punctuation", () => {
@@ -54,23 +58,37 @@ describe("name normalisation", () => {
   });
 });
 
-describe("matchTier", () => {
+describe("match", () => {
   it("matches the exact name or a symbol equal to the compacted name", () => {
-    expect(matchTier(idea, coin({ name: "jensen huang" }))).toBe("name");
-    expect(matchTier(idea, coin({ name: "Something", symbol: "JensenHuang" }))).toBe("name");
+    expect(match(target, coin({ name: "jensen huang" }))).toEqual({ tier: "name" });
+    expect(matchTier(target, coin({ name: "Something", symbol: "JensenHuang" }))).toBe("name");
   });
   it("accepts a name that nests the idea's words when they cover more than half", () => {
-    expect(matchTier(idea, coin({ name: "Jensen Huang Coin" }))).toBe("name");
-    expect(matchTier(idea, coin({ name: "Jensen Huang Leather Jacket Club" }))).toBeUndefined();
+    expect(matchTier(target, coin({ name: "Jensen Huang Coin" }))).toBe("name");
+    expect(matchTier(target, coin({ name: "Jensen Huang Leather Jacket Club" }))).toBeUndefined();
   });
   it("rejects a partial overlap and a one-word idea that is only contained", () => {
-    expect(matchTier(idea, coin({ name: "Huang Dynasty", symbol: "HD" }))).toBeUndefined();
-    expect(matchTier({ name: "Cybertruck", ticker: "TRUCK" }, coin({ name: "Pink Cybertruck" }))).toBeUndefined();
+    expect(matchTier(target, coin({ name: "Huang Dynasty", symbol: "HD" }))).toBeUndefined();
+    expect(matchTier({ name: "Cybertruck", tickers: ["TRUCK"] }, coin({ name: "Pink Cybertruck" }))).toBeUndefined();
   });
-  it("falls back to the ticker or an alternate only when it is at least three letters", () => {
-    expect(matchTier(idea, coin({ name: "Leather Man", symbol: "JENSEN" }))).toBe("ticker");
-    expect(matchTier(idea, coin({ name: "Leather Man", symbol: "JHH" }))).toBe("ticker");
-    expect(matchTier({ name: "Cybertruck", ticker: "CT" }, coin({ name: "Cat", symbol: "CT" }))).toBeUndefined();
+  it("falls back to a free ticker of at least three letters, naming the one the launch must take", () => {
+    expect(match(target, coin({ name: "Leather Man", symbol: "JENSEN" }))).toEqual({
+      tier: "ticker",
+      ticker: "JENSEN",
+    });
+    expect(match(target, coin({ name: "Leather Man", symbol: "JHH" }))).toEqual({ tier: "ticker", ticker: "JHH" });
+    expect(match({ name: "Cybertruck", tickers: ["CT"] }, coin({ name: "Cat", symbol: "CT" }))).toBeUndefined();
+  });
+  it("never matches a symbol whose ticker is taken on chain", () => {
+    const taken = { name: idea.name, tickers: ["HUANG", "LEATHER"] };
+    expect(match(taken, coin({ name: "Leather Man", symbol: "JENSEN" }))).toBeUndefined();
+    expect(match(taken, coin({ name: "Leather Man", symbol: "HUANG" }))).toEqual({ tier: "ticker", ticker: "HUANG" });
+    expect(match(taken, coin({ name: "Jensen Huang", symbol: "JENSEN" }))).toEqual({ tier: "name" });
+  });
+  it("matches a suffixed free ticker only against that exact symbol", () => {
+    const suffixed = { name: "Long Story", tickers: ["LONGX"] };
+    expect(match(suffixed, coin({ name: "Longer", symbol: "LONG" }))).toBeUndefined();
+    expect(match(suffixed, coin({ name: "Longer", symbol: "LONGX" }))).toEqual({ tier: "ticker", ticker: "LONGX" });
   });
   it("searches the ticker's word, the name run together, then the alternates, once each", () => {
     expect(searchQueries(idea)).toEqual(["jensen", "jensenhuang", "huang", "jhh", "leather"]);
@@ -116,20 +134,25 @@ describe("rankCandidates", () => {
     coin({ name: "Nvidia", ath_market_cap: 9_000_000 }),
   ];
   it("prefers name matches by all-time-high, then ticker matches, and drops the rest", () => {
-    const ranked = rankCandidates(idea, coins, 25_000);
-    expect(ranked.map((r) => [r.coin.name, r.tier, r.ath])).toEqual([
-      ["Jensen Huang Coin", "name", 900_000],
-      ["JENSEN HUANG", "name", 400_000],
-      ["Jensen Huang", "name", 30_000],
-      ["Leather Jacket", "ticker", 5_000_000],
+    const ranked = rankCandidates(target, coins, 25_000);
+    expect(ranked.map((r) => [r.coin.name, r.tier, r.ticker, r.ath])).toEqual([
+      ["Jensen Huang Coin", "name", null, 900_000],
+      ["JENSEN HUANG", "name", null, 400_000],
+      ["Jensen Huang", "name", null, 30_000],
+      ["Leather Jacket", "ticker", "JENSEN", 5_000_000],
     ]);
   });
+  it("drops a ticker match once that ticker is taken on chain", () => {
+    const ranked = rankCandidates({ name: idea.name, tickers: ["HUANG", "JHH"] }, coins, 25_000);
+    expect(ranked.map((r) => r.coin.name)).toEqual(["Jensen Huang Coin", "JENSEN HUANG", "Jensen Huang"]);
+    expect(rejectReason({ name: idea.name, tickers: ["HUANG"] }, coins[2]!, 25_000)).toBe("no-match");
+  });
   it("explains each rejection", () => {
-    expect(rejectReason(idea, coins[3]!, 25_000)).toBe("no-logo");
-    expect(rejectReason(idea, coins[4]!, 25_000)).toBe("honeypot");
-    expect(rejectReason(idea, coins[5]!, 25_000)).toBe("below-ath");
-    expect(rejectReason(idea, coins[8]!, 25_000)).toBe("no-match");
-    expect(rejectReason(idea, coins[0]!, 25_000)).toBeUndefined();
+    expect(rejectReason(target, coins[3]!, 25_000)).toBe("no-logo");
+    expect(rejectReason(target, coins[4]!, 25_000)).toBe("honeypot");
+    expect(rejectReason(target, coins[5]!, 25_000)).toBe("below-ath");
+    expect(rejectReason(target, coins[8]!, 25_000)).toBe("no-match");
+    expect(rejectReason(target, coins[0]!, 25_000)).toBeUndefined();
   });
 });
 
@@ -182,19 +205,35 @@ describe("GmgnLogoFinder", () => {
     };
   }
 
-  it("searches every handle, downloads the best logo, keeps a copy, and labels the source", async () => {
+  const ALL_QUERIES = ["jensen", "jensenhuang", "huang", "jhh", "leather"];
+  /** The idea with every candidate free on chain. */
+  const allFree = { ...idea, free: Promise.resolve(target.tickers) };
+
+  it("searches every handle, downloads the best logo, keeps a copy, and says what it borrowed", async () => {
     const requests: { url: string; init: RequestInit }[] = [];
     const coins = {
       jensenhuang: [coin({ name: "Jensen Huang", ath_market_cap: 50_000 })],
       jensen: [
-        coin({ name: "Jensen Huang Coin" }),
+        coin({ name: "Jensen Huang Coin", holder_count: 321 }),
         coin({ name: "Leather Man", symbol: "JENSEN", ath_market_cap: 9e9 }),
       ],
     };
     const finder = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, requests }));
-    const image = await finder.findLogo(idea, "tweet 42");
-    expect(image).toMatchObject({ mime: "image/webp", filename: "tweet-42.webp", source: "reused" });
-    expect(image?.bytes).toEqual(WEBP);
+    const found = await finder.findLogo(allFree, "tweet 42");
+    expect(found.image).toMatchObject({ mime: "image/webp", filename: "tweet-42.webp", source: "reused" });
+    expect(found.image?.bytes).toEqual(WEBP);
+    expect(found.queries).toEqual(ALL_QUERIES);
+    expect(found.borrowed).toEqual({
+      chain: "sol",
+      address: "addr-Jensen Huang Coin",
+      name: "Jensen Huang Coin",
+      symbol: "JENSENHUANGCOIN",
+      tier: "name",
+      ticker: null,
+      athMarketCapUsd: 100_000,
+      holders: 321,
+      logoUrl: "https://gmgn.ai/external-res/JensenHuangCoin_v2.webp",
+    });
     expect(requests.map((r) => r.url)).toEqual([
       `${GMGN_SEARCH_URL}?q=jensen`,
       `${GMGN_SEARCH_URL}?q=jensenhuang`,
@@ -209,25 +248,60 @@ describe("GmgnLogoFinder", () => {
     expect(await readFile(join(dir, "images", "reused", "tweet-42.webp"))).toEqual(Buffer.from(WEBP));
   });
 
-  it("returns undefined without downloading when nothing qualifies", async () => {
+  it("takes the ticker from the best coin whose symbol is still free, once every search is out", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const coins = {
+      jensen: [coin({ name: "Leather Man", symbol: "JENSEN", ath_market_cap: 9e9 })],
+      huang: [coin({ name: "Huang", ath_market_cap: 60_000 }), coin({ name: "Huang Two", symbol: "HUANG" })],
+    };
+    // JENSEN is taken on chain. The chain answer arrives after the searches were sent, as in a launch.
+    let searchesSentWhenAwaited = -1;
+    const free = {
+      then: (resolve: (v: string[]) => void) => {
+        searchesSentWhenAwaited = requests.length;
+        resolve(["HUANG", "JHH", "LEATHER"]);
+      },
+    } as unknown as Promise<string[]>;
+    const finder = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, requests }));
+    const found = await finder.findLogo({ ...idea, free }, "tweet 43");
+    expect(searchesSentWhenAwaited).toBe(ALL_QUERIES.length);
+    expect(found.borrowed).toMatchObject({ symbol: "HUANG", name: "Huang Two", tier: "ticker", ticker: "HUANG" });
+    expect(found.image?.source).toBe("reused");
+    expect(requests.at(-1)?.url).toBe("https://gmgn.ai/external-res/HuangTwo_v2.webp");
+  });
+
+  it("returns the words it tried without downloading when nothing qualifies", async () => {
     const requests: { url: string; init: RequestInit }[] = [];
     const coins = [coin({ name: "Jensen Huang", ath_market_cap: 1_000 }), coin({ name: "Nvidia" })];
     const finder = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, requests }));
-    expect(await finder.findLogo(idea, "1")).toBeUndefined();
+    expect(await finder.findLogo(allFree, "1")).toEqual({ queries: ALL_QUERIES, borrowed: null });
     expect(requests.every((r) => r.url.startsWith(GMGN_SEARCH_URL))).toBe(true);
   });
 
-  it("swallows a blocked search, a failed download, and a timeout", async () => {
+  it("swallows a blocked search, a failed download, a timeout and a failed chain check, still naming the words tried", async () => {
+    const miss = { queries: ALL_QUERIES, borrowed: null };
     const blocked = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ searchStatus: 403, requests: [] }));
-    expect(await blocked.findLogo(idea, "2")).toBeUndefined();
+    expect(await blocked.findLogo(allFree, "2")).toEqual(miss);
 
     const coins = [coin({ name: "Jensen Huang" })];
     const noLogo = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, logoStatus: 403, requests: [] }));
-    expect(await noLogo.findLogo(idea, "3")).toBeUndefined();
+    expect(await noLogo.findLogo(allFree, "3")).toEqual(miss);
 
     const started = Date.now();
     const slow = new GmgnLogoFinder(dir, log, 25_000, 50, fakeFetch({ hang: true, requests: [] }));
-    expect(await slow.findLogo(idea, "4")).toBeUndefined();
+    expect(await slow.findLogo(allFree, "4")).toEqual(miss);
     expect(Date.now() - started).toBeLessThan(1000);
+
+    const requests: { url: string; init: RequestInit }[] = [];
+    const noChain = new GmgnLogoFinder(dir, log, 25_000, 5000, fakeFetch({ coins, requests }));
+    const free = Promise.reject(new Error("multicall failed"));
+    expect(await noChain.findLogo({ ...idea, free }, "5")).toEqual(miss);
+    expect(requests.every((r) => r.url.startsWith(GMGN_SEARCH_URL))).toBe(true);
+  });
+
+  it("links a borrowed coin to its gmgn page", () => {
+    expect(gmgnCoinUrl("sol", "So11111111111111111111111111111111111111112")).toBe(
+      "https://gmgn.ai/sol/token/So11111111111111111111111111111111111111112",
+    );
   });
 });

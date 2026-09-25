@@ -147,6 +147,50 @@ export interface TweetView extends TweetContent {
 /** Where the dashboard learned of a launch: the bot's own log, or the chain (launched from this wallet elsewhere). */
 export type LaunchOrigin = "bot" | "chain";
 
+/** The image mode a launch ran with, after the global override: a rule's `image` value. */
+export type LaunchImageMode = Exclude<ImageSource, "rules">;
+
+/**
+ * Where a launch's picture actually came from. `cached` is the pre-generated keyword picture (or the tweet's own
+ * picture of an animal on a `cached` rule), `fallback` the rule's fallback file.
+ */
+export type PictureSource = "tweet" | "generated" | "remixed" | "cached" | "fallback" | "reused";
+
+/** The existing gmgn.ai coin whose logo a `reuse` launch copied. */
+export interface BorrowedLogo {
+  /** gmgn's chain id, e.g. `sol`, `bsc`, `robinhood`. */
+  chain: string;
+  /** Null only on launches backfilled from logs written before the address was logged. */
+  address: string | null;
+  name: string;
+  symbol: string;
+  /** `name`: the coin's name matched the launch's name. `ticker`: the coin's symbol is a ticker the launch could use. */
+  tier: "name" | "ticker";
+  /**
+   * On a `ticker` match, the free ticker candidate the coin's symbol matched, which the launch then used. Null on a
+   * `name` match, and on records backfilled from logs written before the launch took the ticker from the logo.
+   */
+  ticker: string | null;
+  /** All-time-high market cap as gmgn reports it; can be inflated on thin coins. */
+  athMarketCapUsd: number;
+  holders: number;
+  /** gmgn's copy of the logo. */
+  logoUrl: string;
+}
+
+/** How a launch got its picture, kept on the launch record so it can be compared against what the coin earned. */
+export interface LaunchImage {
+  mode: LaunchImageMode;
+  source: PictureSource;
+  /** The gmgn.ai search on `reuse` launches, kept on a miss too; null on every other mode. */
+  reuse: {
+    /** The words searched, in order. Empty when the search failed outright. */
+    queries: string[];
+    /** Null when no coin qualified and the picture came from a fallback. */
+    borrowed: BorrowedLogo | null;
+  } | null;
+}
+
 export interface TokenView {
   address: Address;
   ticker: string;
@@ -155,7 +199,8 @@ export interface TokenView {
   imageUrl: string;
   pair: { symbol: string; name: string; address: Address; decimals: number };
   /** `tweet` is null for a launch with no trigger tweet on record (see `launch.origin`). */
-  links: { tweet: string | null; long: string; explorer: string; x: string | null };
+  /** `logoSource`: the gmgn.ai page of the coin whose logo a `reuse` launch copied, when its address is on record. */
+  links: { tweet: string | null; long: string; explorer: string; x: string | null; logoSource: string | null };
   launch: {
     txHash: Hex | null;
     startedAt: string;
@@ -167,6 +212,8 @@ export interface TokenView {
      * the long.xyz app) and found on chain; its tweet is the one the token's metadata links to, if any.
      */
     origin: LaunchOrigin;
+    /** How the picture was chosen; null for launches found on chain or recorded before this was kept. */
+    image: LaunchImage | null;
   };
   market: MarketView | null;
   fees: FeesView | null;

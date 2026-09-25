@@ -86,16 +86,24 @@ export function tickerCandidates(primary: string, alternates: string[]): string[
   return out;
 }
 
-export async function pickTicker(
-  reader: TickerReader,
-  primary: string,
-  alternates: string[],
-): Promise<{ ticker: string; tried: string[] }> {
+export interface FreeTickers {
+  /** Every candidate in preference order, whether free or not. */
+  candidates: string[];
+  /** The candidates the chain reports free, in the same order; never empty. */
+  free: [string, ...string[]];
+}
+
+/**
+ * Which ticker candidates are free on chain, in one multicall. The launch takes `free[0]` unless a borrowed logo
+ * names another free candidate. Throws when nothing is valid or nothing is free.
+ */
+export async function freeTickers(reader: TickerReader, primary: string, alternates: string[]): Promise<FreeTickers> {
   const candidates = tickerCandidates(primary, alternates);
   if (candidates.length === 0) {
     throw new Error(`no valid ticker candidates from "${primary}" / ${alternates.join(",")}`);
   }
   const avail = await reader.availability(candidates);
-  for (const c of candidates) if (avail.get(c)) return { ticker: c, tried: candidates };
-  throw new Error(`all ticker candidates taken or reserved: ${candidates.join(", ")}`);
+  const [first, ...rest] = candidates.filter((c) => avail.get(c));
+  if (first === undefined) throw new Error(`all ticker candidates taken or reserved: ${candidates.join(", ")}`);
+  return { candidates, free: [first, ...rest] };
 }

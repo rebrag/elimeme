@@ -17,6 +17,7 @@
     "format": "prettier --write .",
     "pregenerate": "tsx scripts/pregenerate-images.ts",
     "find-image": "tsx scripts/find-image.ts",
+    "backfill-images": "tsx scripts/backfill-image-provenance.ts",
     "extract-pairs": "tsx scripts/extract-pairs.ts",
     "check": "tsx scripts/check.ts",
     "dry-launch": "tsx scripts/dry-launch.ts",

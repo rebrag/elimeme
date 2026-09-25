@@ -2,13 +2,13 @@ import { formatEther, type Address, type Hex } from "viem";
 import type { Clients } from "./chain.js";
 import type { LongApi, PreparedLaunch } from "./api.js";
 import type { PrivySession } from "./privy.js";
-import { pickTicker, type TickerReader } from "./factory.js";
+import { freeTickers, type FreeTickers, type TickerReader } from "./factory.js";
 import { NO_IMAGE, type CoinNamer, type CoinIdea, type ImageCheck } from "../brain/claude.js";
 import type { ImageBytes, ImageService } from "../brain/images.js";
 import type { LogoFinder } from "../brain/reuse.js";
 import type { ImageMode, ResolvedRule } from "../config/rules.js";
 import { effectiveImageMode } from "../config/settings.js";
-import type { ImageSource, ReuseMissPolicy, SpendTag } from "../dashboard/types.js";
+import type { ImageSource, LaunchImage, ReuseMissPolicy, SpendTag } from "../dashboard/types.js";
 import type { ParentFetcher } from "../feed/parent.js";
 import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
@@ -49,9 +49,8 @@ export interface LaunchResult {
   pairSymbol: string;
   numeraire: Address;
   idea: CoinIdea;
-  /** The image mode the launch ran with, after the global override. */
-  imageMode: ImageMode;
-  imageSource: ImageBytes["source"];
+  /** How the picture was chosen: the mode after the global override, where it came from, and any reuse search. */
+  image: LaunchImage;
   imageCid: string;
   metadataCid: string;
   prepared: PreparedLaunch;
@@ -130,13 +129,20 @@ export class Launcher {
     mark("think");
     log.info({ idea, check, image: firstImage, parent: tweet.parent?.url, imageMode: mode }, "coin idea");
 
-    // 3. Pick the image and the ticker in parallel.
-    const [image, picked] = await Promise.all([
-      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag),
-      pickTicker(this.d.factory, idea.ticker, idea.alternates),
+    // 3. Free tickers and the picture together. On a reuse launch the logo decides the ticker: the best proven coin
+    //    whose symbol is a free candidate; otherwise the first free candidate.
+    const tickers = freeTickers(this.d.factory, idea.ticker, idea.alternates);
+    const [{ image, reuse }, { candidates, free }] = await Promise.all([
+      this.chooseImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag, tickers),
+      tickers,
     ]);
+    const ticker = reuse?.borrowed?.ticker ?? free[0];
     mark("image+ticker");
-    log.info({ ticker: picked.ticker, tried: picked.tried, imageSource: image.source }, "ticker and image chosen");
+    log.info(
+      { ticker, candidates, free, borrowed: reuse?.borrowed?.symbol ?? null, imageSource: image.source },
+      "ticker and image chosen",
+    );
+    const imageRecord: LaunchImage = { mode, source: image.source, reuse };
 
     // 4. IPFS uploads (sequential: metadata needs the image CID).
     const imageCid = await this.d.api.uploadImage(image.bytes, image.filename, image.mime);
@@ -156,7 +162,7 @@ export class Launcher {
       {
         launcher: wallet,
         name: idea.name,
-        ticker: picked.ticker,
+        ticker,
         numeraire: pair.address as Address,
         tokenURI: `ipfs://${metadataCid}`,
         feeReceiver: wallet,
@@ -171,12 +177,11 @@ export class Launcher {
 
     const base = {
       name: idea.name,
-      ticker: picked.ticker,
+      ticker,
       pairSymbol: pair.symbol,
       numeraire: pair.address as Address,
       idea,
-      imageMode: mode,
-      imageSource: image.source,
+      image: imageRecord,
       imageCid,
       metadataCid,
       prepared,
@@ -197,7 +202,7 @@ export class Launcher {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("TickerReserved")) {
-        throw new Error(`Ticker ${picked.ticker} was reserved between check and send: ${msg}`, { cause: err });
+        throw new Error(`Ticker ${ticker} was reserved between check and send: ${msg}`, { cause: err });
       }
       throw err;
     }
@@ -226,10 +231,14 @@ export class Launcher {
    *   tweet     the tweet's own picture
    *   generate  redraw the tweet's (or parent post's) picture into a logo, else draw the idea's scene from scratch
    *   cached    the tweet's picture if it shows an animal
-   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name; with the "skip" miss policy
-   *             a miss ends the launch here instead of falling through
+   *   reuse     the logo of the best-selling existing gmgn.ai coin with the same name, or whose symbol is a free
+   *             ticker candidate (which then becomes the ticker); with the "skip" miss policy a miss ends the launch
+   *             here instead of falling through
    * then the pre-generated keyword picture, an opportunistic keyword generation (not for `generate`, which
    * already tried), and finally the rule's fallback file.
+   *
+   * Returns the reuse search alongside the picture so the launch record keeps the words tried even on a miss.
+   * `tickers` is awaited only by the reuse search, alongside its queries, so the chain check overlaps them.
    */
   private async chooseImage(
     rule: ResolvedRule,
@@ -240,8 +249,30 @@ export class Launcher {
     tweetPicture: ImageBytes | undefined,
     check: ImageCheck,
     tag: SpendTag,
+    tickers: Promise<FreeTickers>,
+  ): Promise<{ image: ImageBytes; reuse: LaunchImage["reuse"] }> {
+    // The derived promise exists only on this branch; the launcher awaits `tickers` itself, so a failed chain check
+    // is never left unobserved.
+    const found =
+      mode === "reuse"
+        ? await this.d.reuse.findLogo({ ...idea, free: tickers.then((t) => t.free) }, tweet.id)
+        : undefined;
+    const image = await this.pickImage(rule, mode, settings, idea, tweet, tweetPicture, check, tag, found?.image);
+    return { image, reuse: found ? { queries: found.queries, borrowed: found.borrowed } : null };
+  }
+
+  private async pickImage(
+    rule: ResolvedRule,
+    mode: ImageMode,
+    settings: LaunchSettings,
+    idea: CoinIdea,
+    tweet: TweetEvent,
+    tweetPicture: ImageBytes | undefined,
+    check: ImageCheck,
+    tag: SpendTag,
+    reused: ImageBytes | undefined,
   ): Promise<ImageBytes> {
-    const { images, reuse, log } = this.d;
+    const { images, log } = this.d;
     const warn = (what: string, err: unknown) =>
       log.warn({ err: (err as Error).message, mode }, `${what}; falling back`);
 
@@ -264,7 +295,6 @@ export class Launcher {
         warn("image generation failed", err);
       }
     } else if (mode === "reuse") {
-      const reused = await reuse.findLogo(idea, tweet.id);
       if (reused) return reused;
       if (settings.reuseMissPolicy === "skip") {
         throw new LaunchSkipped(`no proven gmgn.ai coin to borrow a logo from for "${idea.name}" ($${idea.ticker})`);
