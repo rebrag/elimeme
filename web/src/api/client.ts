@@ -5,6 +5,7 @@ import type {
   DeployIdeas,
   DeployRecord,
   DeployRequest,
+  FeedSnapshot,
   FeesView,
   InstanceView,
   Portfolio,
@@ -92,6 +93,9 @@ export const api = {
 
   spend: (range: SpendRange, signal?: AbortSignal) =>
     request<SpendView>(`/api/spend?range=${range}`, signal ? { signal } : {}),
+
+  /** The dashboard's feed as it stands; the page normally follows the event stream instead (see useFeed). */
+  feed: (signal?: AbortSignal) => request<FeedSnapshot>("/api/feed", signal ? { signal } : {}),
 
   /** A post in full (counts, blue check, the quoted or answered post); 404 when X will not serve it. */
   tweet: (id: string, signal?: AbortSignal) => request<TweetView>(`/api/tweets/${id}`, signal ? { signal } : {}),

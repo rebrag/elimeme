@@ -139,6 +139,9 @@ describe("instance registry", () => {
       stats: null,
     });
     expect(read?.recentTweets[0]).toMatchObject({ followers: null, joinedAt: null, originalAuthor: null });
+    // A record from before the other platforms is all X posts; one from a newer build with a platform this build
+    // does not know still lists, as "other".
+    expect(read?.recentTweets[0]).toMatchObject({ platform: "x", videoUrls: [] });
   });
 
   it("round-trips the control file and clears it with the instance", async () => {

@@ -2,15 +2,18 @@ import { useState, type ReactNode } from "react";
 import type {
   FeedAuthor,
   FeedParent,
+  FeedPlatform,
   NestedTweetView,
   TweetContent,
   TweetKind,
   TweetStats,
 } from "../../../src/dashboard/types.js";
+import { PLATFORM_NAMES } from "../../../src/feed/platforms.js";
 import { useNow } from "../hooks/useNow.js";
 import { useTweetDetail } from "../hooks/useTweetDetail.js";
 import { formatCount, formatDate, formatMonthYear, timeAgo } from "../lib/format.js";
-import { ExternalIcon, EyeIcon, HeartIcon, ReplyIcon, RepostIcon, VerifiedIcon, XIcon } from "./Icons.js";
+import { ExternalIcon, EyeIcon, HeartIcon, PlayIcon, ReplyIcon, RepostIcon, VerifiedIcon } from "./Icons.js";
+import { PlatformIcon } from "./PlatformIcon.js";
 
 /** Short label for a tweet's kind; empty for an original post, which needs none. */
 export const KIND_COPY: Record<TweetKind, string> = {
@@ -41,13 +44,22 @@ export function TweetAvatar({ tweet, size = "md" }: AvatarProps) {
   );
 }
 
-/** Up to four pictures; one that fails to load (expired media, a blocked host) is left out rather than shown broken. */
-function MediaGrid({ urls }: { urls: string[] }) {
+/**
+ * Up to four pictures; one that fails to load (expired media, a blocked host) is left out rather than shown broken.
+ * A post with a video shows a play badge over its pictures, or a bare badge when it has none.
+ */
+function MediaGrid({ urls, video = false }: { urls: string[]; video?: boolean }) {
   const [failed, setFailed] = useState<readonly string[]>([]);
   const media = urls.filter((src) => !failed.includes(src)).slice(0, 4);
-  if (media.length === 0) return null;
+  if (media.length === 0) {
+    return video ? (
+      <div className="tweet-card__video" title="Video">
+        <PlayIcon /> video
+      </div>
+    ) : null;
+  }
   return (
-    <div className={`tweet-card__media tweet-card__media--${media.length}`}>
+    <div className={`tweet-card__media tweet-card__media--${media.length}${video ? " tweet-card__media--video" : ""}`}>
       {media.map((src) => (
         <img
           key={src}
@@ -57,6 +69,11 @@ function MediaGrid({ urls }: { urls: string[] }) {
           onError={() => setFailed((f) => (f.includes(src) ? f : [...f, src]))}
         />
       ))}
+      {video && (
+        <span className="tweet-card__play" aria-label="Video" role="img">
+          <PlayIcon />
+        </span>
+      )}
     </div>
   );
 }
@@ -133,6 +150,12 @@ export interface TweetPreviewProps {
   /** When it was posted: shown as a ticking age next to the handle and as the full date in the footer. */
   postedAt?: string | null | undefined;
   kind?: TweetKind | undefined;
+  /** Which platform the post is from; X when absent. The open link and its icon follow it. */
+  platform?: FeedPlatform | undefined;
+  /** Video files the post carries, for the play badge. */
+  videoUrls?: readonly string[] | undefined;
+  /** When j7tracker said the post was removed. */
+  deletedAt?: string | null | undefined;
   /** The post a reply answers or a quote wraps, as far as the source knew it. */
   parent?: ParentContent | null | undefined;
   /** For a retweet: who wrote the post, while `tweet` names the account that reposted it. */
@@ -177,6 +200,9 @@ export function TweetPreview({
   url,
   postedAt,
   kind,
+  platform = "x",
+  videoUrls,
+  deletedAt,
   parent,
   originalAuthor,
   label,
@@ -191,12 +217,17 @@ export function TweetPreview({
   // What the feed delivered is shown at once; X's fuller record takes over field by field as it arrives.
   const content = tweet ?? detail;
   const shortUrl = url.replace(/^https?:\/\/(www\.)?/, "");
+  const platformName = PLATFORM_NAMES[platform];
   const shownKind = kind ?? detail?.kind;
   const shownParent = detail?.parent ?? parent ?? null;
   const parentHandle = shownParent?.authorHandle ?? detail?.replyTo?.handle;
   // A retweet's feed record names the account that reposted; the card is about the post, so it names its writer.
   const repost = shownKind === "retweet" && content ? content : null;
-  const context = contextLine(shownKind, repost ? repost.authorHandle : parentHandle);
+  // A post from a known platform needs no "not an X post" line: the header's mark and the footer's link say so.
+  const context =
+    shownKind === "external" && platform !== "other"
+      ? null
+      : contextLine(shownKind, repost ? repost.authorHandle : parentHandle);
   // The feed stamps a repost with the moment of the repost; the card is about the post, so X's date wins there.
   const posted = (repost ? detail?.createdAt : null) ?? postedAt ?? detail?.createdAt ?? null;
   const shownStats = detail?.stats ?? stats ?? null;
@@ -236,13 +267,18 @@ export function TweetPreview({
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open on X"
-              aria-label="Open on X"
+              title={`Open on ${platformName}`}
+              aria-label={`Open on ${platformName}`}
             >
-              <XIcon className="tweet-card__x" />
+              <PlatformIcon platform={platform} className="tweet-card__x" aria-hidden="true" role={undefined} />
               <ExternalIcon />
             </a>
           </header>
+          {deletedAt && (
+            <p className="tweet-card__deleted" title={formatDate(deletedAt)}>
+              Deleted by the author {timeAgo(deletedAt, now)}
+            </p>
+          )}
           {(shownJoined || shownFollowers !== null) && (
             <p className="tweet-card__profile">
               {shownJoined && (
@@ -263,7 +299,7 @@ export function TweetPreview({
           <p className="tweet-card__text">
             {content.text || <span className="tweet-card__text--muted">(no text)</span>}
           </p>
-          <MediaGrid urls={content.mediaUrls} />
+          <MediaGrid urls={content.mediaUrls} video={(videoUrls?.length ?? 0) > 0} />
           {shownParent && <ParentCard parent={shownParent} now={now} />}
           {(posted || shownStats) && (
             <div className="tweet-card__meta">
@@ -278,7 +314,9 @@ export function TweetPreview({
         </>
       ) : (
         <p className="tweet-card__text tweet-card__text--muted">
-          Tweet text is not available (deleted, protected, or not fetched yet).
+          {platform === "x"
+            ? "Tweet text is not available (deleted, protected, or not fetched yet)."
+            : `The ${platformName} post's text is not available.`}
         </p>
       )}
       {children}

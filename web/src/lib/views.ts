@@ -1,5 +1,5 @@
-/** The three panels that share the screen on desktop; each one can also fill the screen on its own on mobile. */
-export const QUADRANTS = ["bot", "summary", "launches"] as const;
+/** The four panels that share the screen on desktop; each one can also fill the screen on its own on mobile. */
+export const QUADRANTS = ["feed", "bot", "summary", "launches"] as const;
 export type Quadrant = (typeof QUADRANTS)[number];
 
 /** What the bottom bar can show: the overview grid, one of its panels, or one of the full-screen views. */
@@ -21,12 +21,12 @@ export function isQuadrant(view: View): view is Quadrant {
 
 /**
  * The view the bar renders for a stored choice. Desktop folds a single panel back into the overview, since it
- * shows all three; mobile has no overview, so it opens on the first panel instead. The stored choice is left alone,
+ * shows all four; mobile has no overview, so it opens on the Feed instead. The stored choice is left alone,
  * so a phone that picked Summary gets Summary back after a spell on a wide screen.
  */
 export function effectiveView(view: View, desktop: boolean): View {
   if (desktop) return isQuadrant(view) ? "overview" : view;
-  return view === "overview" ? "bot" : view;
+  return view === "overview" ? "feed" : view;
 }
 
 export function loadView(): View {

@@ -17,6 +17,8 @@ import type {
   ClaimRecord,
   DeployRecord,
   DeployRequest,
+  FeedSnapshot,
+  FeedStreamEvent,
   Portfolio,
   RulesView,
   SettingsSeeds,
@@ -28,6 +30,7 @@ import type {
   TweetView,
 } from "../src/dashboard/types.js";
 import { loadPairs } from "../src/config/pairs.js";
+import { feedStatus, followNotice, truthPost } from "./helpers/feed.js";
 import { record } from "./helpers/instance.js";
 
 const pairs = await loadPairs();
@@ -231,6 +234,17 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
       Promise.resolve(id === "2103989443711598610" ? tweetView : null),
     ),
   };
+  const feedListeners = new Set<(event: FeedStreamEvent) => void>();
+  const feed = {
+    snapshot: vi.fn((): FeedSnapshot => ({ seq: 3, status: feedStatus, items: [truthPost] })),
+    subscribe: vi.fn((listener: (event: FeedStreamEvent) => void) => {
+      feedListeners.add(listener);
+      return () => feedListeners.delete(listener);
+    }),
+    /** Pushes a change to every open stream, the way the service does. */
+    push: (event: FeedStreamEvent) => feedListeners.forEach((l) => l(event)),
+    listeners: feedListeners,
+  };
   const staged: StagedImage = {
     id: "11111111-1111-4111-8111-111111111111",
     url: "/api/deploy/images/11111111-1111-4111-8111-111111111111",
@@ -284,6 +298,7 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     images: images as unknown as TokenImageProxy,
     spend,
     tweets,
+    feed,
     deploy: deploy as unknown as DeployApi,
     settings: { stateDir: dir, seeds, envLive: opts.envLive ?? false, canGenerate: true },
     rules: { file: rulesFile, pairs },
@@ -303,6 +318,7 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     images,
     tweets,
     deploy,
+    feed,
     staged,
     dir,
     rulesFile,
@@ -314,6 +330,7 @@ const pendingDeploy: DeployRecord = {
   id: "d1",
   tweetId: "2103989443711598610",
   tweetUrl: "https://x.com/toly/status/2103989443711598610",
+  platform: "x",
   handle: "toly",
   name: "Kant Explain",
   ticker: "KANT",
@@ -369,6 +386,45 @@ describe("dashboard API", () => {
     const res = await app.request("/api/portfolio?fresh=1");
     expect(res.status).toBe(200);
     expect(((await res.json()) as Portfolio).summary.wallet).toBe(WALLET);
+  });
+
+  it("serves the feed whole, and as a stream that opens with the snapshot and follows with each change", async () => {
+    const h = build();
+    const snapshot = (await (await h.app.request("/api/feed")).json()) as FeedSnapshot;
+    expect(snapshot).toMatchObject({
+      seq: 3,
+      status: { connected: true },
+      items: [{ id: truthPost.id, platform: "truth" }],
+    });
+
+    const res = await h.app.request("/api/feed/events");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    expect(res.headers.get("cache-control")).toBe("no-cache");
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const read = async (): Promise<string> => decoder.decode((await reader.read()).value);
+    /** One SSE frame: read until the blank line that ends it. */
+    const frame = async (): Promise<string> => {
+      let text = await read();
+      while (!text.includes("\n\n")) text += await read();
+      return text;
+    };
+    const dataOf = (text: string): FeedStreamEvent =>
+      JSON.parse(text.split("data: ")[1]!.split("\n")[0]!) as FeedStreamEvent;
+    const first = await frame();
+    expect(first).toMatch(/^event: snapshot\ndata: .*\nid: 3\n\n$/);
+    const opening = dataOf(first);
+    expect(opening).toMatchObject({ type: "snapshot", seq: 3, snapshot: { items: [{ id: truthPost.id }] } });
+    expect(h.feed.listeners.size).toBe(1);
+
+    h.feed.push({ seq: 4, type: "item", item: followNotice });
+    const second = await frame();
+    expect(second).toMatch(/^event: item\ndata: .*\nid: 4\n\n$/);
+    expect(dataOf(second)).toMatchObject({ seq: 4, type: "item", item: { id: followNotice.id } });
+
+    await reader.cancel();
+    await vi.waitFor(() => expect(h.feed.listeners.size).toBe(0));
   });
 
   it("serves a post by id, and says when X will not serve it or the id is not one", async () => {

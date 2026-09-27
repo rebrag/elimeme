@@ -1,9 +1,8 @@
 import { formatCost, type LaunchEstimate } from "../../../src/config/pricing.js";
-import type { BotMode, FeedTweet, InstanceView } from "../../../src/dashboard/types.js";
+import type { BotMode, InstanceView } from "../../../src/dashboard/types.js";
 import type { BotAction, BotState } from "../hooks/useBot.js";
 import { useNow } from "../hooks/useNow.js";
 import { describeBuild, formatDuration, timeAgo } from "../lib/format.js";
-import { FeedList } from "./FeedList.js";
 import { AlertIcon, CloseIcon, RefreshIcon } from "./Icons.js";
 import { Panel } from "./Panel.js";
 import { describeDecisions } from "./SettingsPanel.js";
@@ -51,11 +50,9 @@ interface Props {
   estimate: LaunchEstimate | null;
   /** Off screen but mounted, so nothing here is lost while another view is up. */
   hidden?: boolean;
-  /** Opens the manual deploy form for a feed tweet. */
-  onDeploy: (tweet: FeedTweet) => void;
 }
 
-export function BotPanel({ bot, estimate, hidden = false, onDeploy }: Props) {
+export function BotPanel({ bot, estimate, hidden = false }: Props) {
   const data = bot.data;
   const here = data?.here ?? null;
   const state = runState(here, bot.busy);
@@ -292,6 +289,28 @@ export function BotPanel({ bot, estimate, hidden = false, onDeploy }: Props) {
                   </dd>
                 </div>
                 <div className="fact">
+                  <dt>Feed</dt>
+                  <dd>
+                    <span className="fact__line">
+                      {here.feed.connected ? (
+                        <span className="fact__ok">connected</span>
+                      ) : (
+                        <span className="fact__bad">disconnected</span>
+                      )}
+                      {here.feed.lastTweetAt
+                        ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}`
+                        : " · no tweets yet"}
+                      {here.inFlight > 0
+                        ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight`
+                        : ""}
+                      {` · ${here.feed.handles.length} accounts seen`}
+                    </span>
+                    <span className="fact__line muted">
+                      The bot's own socket; the Feed panel streams through the dashboard's.
+                    </span>
+                  </dd>
+                </div>
+                <div className="fact">
                   <dt>Checks</dt>
                   <dd>
                     {here.checks.length === 0 ? (
@@ -320,26 +339,6 @@ export function BotPanel({ bot, estimate, hidden = false, onDeploy }: Props) {
               </>
             )}
           </dl>
-
-          {/* The feed takes whatever height the facts leave, so it is the one thing in this panel that scrolls. */}
-          {here && (
-            <section className="bot__feed" aria-label="Feed">
-              <p className="bot__feed-status">
-                <span className="fact__k">Feed</span>
-                {here.feed.connected ? (
-                  <span className="fact__ok">connected</span>
-                ) : (
-                  <span className="fact__bad">disconnected</span>
-                )}
-                {here.feed.lastTweetAt ? ` · last tweet ${timeAgo(here.feed.lastTweetAt, now)}` : " · no tweets yet"}
-                {here.inFlight > 0 ? ` · ${here.inFlight} launch${here.inFlight === 1 ? "" : "es"} in flight` : ""}
-                {here.recentTweets.length > 0 ? (
-                  <span className="muted"> · last {here.recentTweets.length}, hover one for the post</span>
-                ) : null}
-              </p>
-              <FeedList tweets={here.recentTweets} now={now} onDeploy={onDeploy} />
-            </section>
-          )}
 
           {others.length > 0 && (
             <div className="bot__others">

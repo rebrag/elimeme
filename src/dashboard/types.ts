@@ -4,9 +4,20 @@
  * Bigints travel as decimal strings; USD values are numbers, null when a price source was unavailable.
  */
 import type { Address, Hex } from "viem";
+import type { FeedNotice, FeedNoticeType, NoticeAccount, NoticePost } from "../feed/notices.js";
+import type { FeedPlatform } from "../feed/platforms.js";
 import type { AuthorProfile, TweetKind, TweetStats } from "../feed/types.js";
 
-export type { AuthorProfile, TweetKind, TweetStats };
+export type {
+  AuthorProfile,
+  FeedNotice,
+  FeedNoticeType,
+  FeedPlatform,
+  NoticeAccount,
+  NoticePost,
+  TweetKind,
+  TweetStats,
+};
 
 export type ClaimStatus = "pending" | "confirmed" | "failed";
 
@@ -367,6 +378,8 @@ export interface DeployRecord {
   id: string;
   tweetId: string;
   tweetUrl: string;
+  /** Where the post is from; the coin's social link is labelled with it. */
+  platform: FeedPlatform;
   handle: string;
   name: string;
   ticker: string;
@@ -518,7 +531,11 @@ export interface FeedAuthor {
 
 /** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
 export interface FeedTweet extends TweetContent {
+  /** Video files, for a play badge; the feed carries them for the non-X platforms. */
+  videoUrls: string[];
   kind: TweetKind;
+  /** Which platform the post is from; only X posts can match a rule. */
+  platform: FeedPlatform;
   /**
    * For a retweet: who wrote the post. The author fields name the account that reposted it (that is whom the
    * rules match on) while the id, text and pictures are the original post's; null for anything but a retweet.
@@ -540,6 +557,44 @@ export interface FeedTweet extends TweetContent {
   /** Why it was skipped, what launched (name and ticker), or the launch error. */
   detail: string | null;
 }
+
+// ---- The dashboard's own feed: its socket to j7tracker, kept whether or not a bot runs ----
+
+/** A post as the dashboard's feed keeps it; the bot's verdict is merged in by id on the page. */
+export interface FeedPost extends Omit<FeedTweet, "rule" | "outcome" | "detail"> {
+  type: "post";
+  /** Delivered as history after a connect: its `receivedAt` is its `createdAt`, and it never alerts. */
+  backlog: boolean;
+  /** When j7tracker said the post was removed. */
+  deletedAt: string | null;
+}
+
+export type FeedItem = FeedPost | FeedNotice;
+
+export interface FeedStatus {
+  connected: boolean;
+  connectedAt: string | null;
+  lastEventAt: string | null;
+  lastItemAt: string | null;
+  /** Why nothing arrives: no token, an auth error, a connect error; null while all is well. */
+  error: string | null;
+}
+
+export interface FeedSnapshot {
+  /** The number of the last change; every stream event carries the next one. */
+  seq: number;
+  status: FeedStatus;
+  /** Newest first, at most FEED_LIMIT of them. */
+  items: FeedItem[];
+}
+
+/** What the SSE stream sends: the whole snapshot first, then each change. */
+export type FeedStreamEvent = { seq: number } & (
+  | { type: "snapshot"; snapshot: FeedSnapshot }
+  | { type: "item"; item: FeedItem }
+  | { type: "patch"; id: string; patch: Partial<FeedPost> }
+  | { type: "status"; status: FeedStatus }
+);
 
 /** One running bot, as it describes itself in the machine-wide registry every second. */
 export interface InstanceRecord {

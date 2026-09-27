@@ -9,6 +9,8 @@ import { composeSystem, type Pairing } from "../brain/namer-prompts.js";
 import { borrowedFrom, rankCandidates, type GmgnLogoFinder } from "../brain/reuse.js";
 import { pairChoices, type Pair } from "../config/pairs.js";
 import { DEFAULT_DESCRIPTION } from "../config/rules.js";
+import { PLATFORM_NAMES, type FeedPlatform } from "../feed/platforms.js";
+import type { TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
 import { LongApiError, type LongApi } from "../long/api.js";
 import type { Clients } from "../long/chain.js";
@@ -17,6 +19,7 @@ import { fillDescription, pollIndexed, publishLaunch, TickerReservedError } from
 import { PrivyAuthError, type PrivySession } from "../long/privy.js";
 import type { SpendLedger } from "../store/spend.js";
 import { gasWeiOf } from "./pnl.js";
+import { tweetEventFromPost, type FeedService } from "./feed.js";
 import type { ChainLaunchSource, PortfolioService } from "./service.js";
 import type { DashboardStore } from "./store.js";
 import { tweetEventFromView, type TweetService } from "./tweets.js";
@@ -56,6 +59,8 @@ export interface DeployDeps {
   images: Pick<ImageService, "download" | "generateFresh" | "canGenerate">;
   reuse: Pick<GmgnLogoFinder, "searchAll" | "download">;
   tweets: Pick<TweetService, "get">;
+  /** The dashboard's feed, for posts X cannot serve: the other platforms, and X posts already deleted. */
+  feed: Pick<FeedService, "post">;
   store: DashboardStore;
   portfolio: Pick<PortfolioService, "invalidate">;
   /** Asked to look again as soon as a launch confirms, so the card shows before the scanner's next pass. */
@@ -83,6 +88,8 @@ export interface DeployDeps {
 
 /** A logo search returns at most this many pictures. */
 export const MAX_FOUND_LOGOS = 8;
+/** An X post id; anything else can only be a post the feed delivered. */
+const SNOWFLAKE = /^\d{1,25}$/;
 /** Logos and tweet pictures are small; anything larger is not one. */
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -168,7 +175,7 @@ export class DeployService {
 
   /** The namer's candidates for the post, against the given pair or one it picks; costs one Claude call. */
   async ideas(tweetId: string, pairSymbol?: string): Promise<DeployIdeas> {
-    const tweet = await this.tweet(tweetId);
+    const { event } = await this.tweet(tweetId);
     const settings = await this.d.settings();
     const choices = pairChoices(this.d.pairs);
     let pairing: Pairing;
@@ -179,14 +186,13 @@ export class DeployService {
       if (!fallback) throw new DeployError("No pair is available to launch against", 422, "no_pairs");
       pairing = { mode: "namer", choices, fallback };
     }
-    const event = tweetEventFromView(tweet);
     const versions = { ticker: settings.tickerSource, name: settings.nameSource };
     const named = await this.d.brain.coinIdea(event, pairing, {
       versions,
-      tag: this.tag(tweet.id, tweet.authorHandle),
+      tag: this.tag(event.id, event.authorHandle),
     });
     return {
-      tweetId: tweet.id,
+      tweetId: event.id,
       pair: named.pair.symbol,
       pairOutcome: named.pairOutcome,
       candidates: named.idea.candidates,
@@ -225,7 +231,7 @@ export class DeployService {
     if (!this.d.images.canGenerate) {
       throw new DeployError("OPENAI_API_KEY is not set in this dashboard's environment", 422, "cannot_generate");
     }
-    const tweet = await this.tweet(tweetId);
+    const { event } = await this.tweet(tweetId);
     const pair = this.pair(pairSymbol);
     const settings = await this.d.settings();
     let picture;
@@ -233,9 +239,9 @@ export class DeployService {
       picture = await this.d.images.generateFresh(
         scene,
         pair.name,
-        tweet.id,
+        event.id,
         settings.generateImageTimeoutMs,
-        this.tag(tweet.id, tweet.authorHandle),
+        this.tag(event.id, event.authorHandle),
       );
     } catch (err) {
       throw new DeployError(`Image generation failed: ${shortMessage(err)}`, 502, "generate_failed");
@@ -348,7 +354,7 @@ export class DeployService {
     const pair = this.pair(req.pair);
     const meta = await this.meta(req.imageId);
     if (!meta) throw new DeployError("Unknown picture; stage one first", 404, "unknown_image");
-    const tweet = await this.tweet(req.tweetId);
+    const { event: tweet, platform } = await this.tweet(req.tweetId);
 
     const pending = this.d.store.pendingDeployFor(ticker);
     if (pending) {
@@ -372,6 +378,7 @@ export class DeployService {
       id: randomUUID(),
       tweetId: tweet.id,
       tweetUrl: tweet.url,
+      platform,
       handle: tweet.authorHandle,
       name,
       ticker,
@@ -407,7 +414,7 @@ export class DeployService {
     try {
       const privyToken = await this.d.privy.getAccessToken();
       const bytes = await readFile(this.file(rec.image.id, meta.mime));
-      const socialLinks = [{ label: "X", url: rec.tweetUrl }];
+      const socialLinks = [{ label: PLATFORM_NAMES[rec.platform], url: rec.tweetUrl }];
       if (rec.website) socialLinks.push({ label: "Website", url: rec.website });
       const published = await publishLaunch(
         {
@@ -500,15 +507,21 @@ export class DeployService {
 
   // ---- helpers ----
 
-  private async tweet(id: string) {
-    const tweet = await this.d.tweets.get(id);
-    if (!tweet)
-      throw new DeployError(
-        "X will not serve that post (deleted, protected, or not fetched)",
-        404,
-        "tweet_unavailable",
-      );
-    return tweet;
+  /** The post as the namer and the launcher want it: from X when it is an X post X still serves, else from the feed. */
+  private async tweet(id: string): Promise<{ event: TweetEvent; platform: FeedPlatform }> {
+    if (SNOWFLAKE.test(id)) {
+      const view = await this.d.tweets.get(id);
+      if (view) return { event: tweetEventFromView(view), platform: "x" };
+    }
+    const post = this.d.feed.post(id);
+    if (post) return { event: tweetEventFromPost(post), platform: post.platform };
+    throw new DeployError(
+      SNOWFLAKE.test(id)
+        ? "X will not serve that post (deleted, protected, or not fetched) and the feed no longer has it"
+        : "That post is no longer in the feed",
+      404,
+      "tweet_unavailable",
+    );
   }
 
   private pair(symbol: string): Pair {

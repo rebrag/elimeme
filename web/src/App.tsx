@@ -9,6 +9,7 @@ import { ClaimHistory } from "./components/ClaimHistory.js";
 import { ConvertPanel, holdingsOf } from "./components/ConvertPanel.js";
 import { CreditsView } from "./components/CreditsView.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
+import { FeedPanel } from "./components/FeedPanel.js";
 import { HowItWorks } from "./components/HowItWorks.js";
 import { LogTail } from "./components/LogTail.js";
 import { Modal } from "./components/Modal.js";
@@ -103,7 +104,7 @@ export function App() {
   // A confirmed manual launch is on chain; the portfolio's chain scan picks it up on the next read.
   const onDeployed = useCallback(() => void refresh(), [refresh]);
 
-  // What the bottom bar picked, and what that means on this screen: desktop shows the three panels together, a
+  // What the bottom bar picked, and what that means on this screen: desktop shows the four panels together, a
   // phone shows one of them at a time.
   const [view, setView] = useState<View>(loadView);
   const desktop = useMediaQuery(DESKTOP_QUERY);
@@ -192,11 +193,11 @@ export function App() {
       <main className="app__content">
         {/* The panels stay mounted whatever is on screen, so an unsaved rule edit survives a look at the log. */}
         <div className="quad" hidden={!(effective === "overview" || isQuadrant(effective))}>
+          <FeedPanel bot={bot} hidden={quadHidden("feed")} onDeploy={openDeploy} />
           <BotPanel
             bot={bot}
             estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
             hidden={quadHidden("bot")}
-            onDeploy={openDeploy}
           />
           <Panel
             title="Summary"

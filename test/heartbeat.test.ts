@@ -133,6 +133,23 @@ describe("heartbeat", () => {
     expect(status.snapshot().inFlight).toBe(0);
   });
 
+  it("keeps a post's platform and videos", () => {
+    const status = new BotStatus(identity, () => new Date("2026-09-19T10:00:00.000Z"));
+    status.tweetSeen(
+      tweet("t1", {
+        kind: "external",
+        platform: "tiktok",
+        url: "https://www.tiktok.com/@khaby.lame/video/1",
+        videoUrls: ["https://v16m.tiktokcdn.com/1.mp4", "2", "3", "4", "5"],
+      }),
+    );
+    expect(status.snapshot().recentTweets[0]).toMatchObject({
+      kind: "external",
+      platform: "tiktok",
+      videoUrls: ["https://v16m.tiktokcdn.com/1.mp4", "2", "3", "4"],
+    });
+  });
+
   it("keeps who wrote a reposted tweet next to the account that reposted it", () => {
     const status = new BotStatus(identity, () => new Date("2026-09-19T10:00:00.000Z"));
     status.tweetSeen(

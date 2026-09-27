@@ -22,9 +22,9 @@ import {
   SearchIcon,
   SparkleIcon,
   UploadIcon,
-  XIcon,
 } from "./Icons.js";
 import { Modal } from "./Modal.js";
+import { PlatformIcon } from "./PlatformIcon.js";
 import { TweetAvatar } from "./TweetPreview.js";
 
 /** long.xyz's limits: 40 characters for a name, 15 letters for a ticker. */
@@ -577,7 +577,8 @@ export function TokenDeploy({
               </a>
             </span>
             <span className="input deploy__readonly mono" title={tweet.url}>
-              <XIcon /> {tweet.url.replace(/^https?:\/\/(www\.)?/, "")}
+              <PlatformIcon platform={tweet.platform} aria-hidden="true" role={undefined} />{" "}
+              {tweet.url.replace(/^https?:\/\/(www\.)?/, "")}
             </span>
           </div>
         </div>

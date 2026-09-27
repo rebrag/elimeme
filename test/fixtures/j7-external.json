@@ -1,0 +1,125 @@
+[
+  {
+    "id": "115287001234567890",
+    "createdAt": "2026-09-27T14:00:00.000Z",
+    "type": "EXTERNAL",
+    "source": "external",
+    "isTruthSocial": true,
+    "truthSocialUrl": "https://truthsocial.com/@realDonaldTrump/posts/115287001234567890",
+    "truthSocialPostType": "POST",
+    "tweetUrl": "https://truthsocial.com/@realDonaldTrump/posts/115287001234567890",
+    "author": {
+      "name": "Donald J. Trump",
+      "handle": "realDonaldTrump",
+      "avatar": "https://static.truthsocial.com/accounts/avatars/original/trump.png",
+      "verified": true
+    },
+    "text": "THE GREATEST TARIFF OF ALL TIME. MAKE STEEL GREAT AGAIN!",
+    "media": { "images": [], "videos": [], "thumbnails": ["https://static.truthsocial.com/media/steel-thumb.jpg"] }
+  },
+  {
+    "id": "DPq7x2Yk9aB",
+    "createdAt": "2026-09-27T14:01:00.000Z",
+    "type": "external_message",
+    "source": "external",
+    "isInstagram": true,
+    "instagramUrl": "https://instagram.com/p/DPq7x2Yk9aB/",
+    "author": {
+      "name": "a16z",
+      "handle": "a16z",
+      "avatar": "https://scontent.cdninstagram.com/v/a16z.jpg"
+    },
+    "text": "Software is eating the world, again. New fund, new memes.",
+    "media": {
+      "images": [{ "url": "https://scontent.cdninstagram.com/v/fund.jpg?x=1" }],
+      "videos": [],
+      "thumbnails": []
+    }
+  },
+  {
+    "id": "7300000000000000000",
+    "createdAt": "2026-09-27T14:02:00.000Z",
+    "type": "EXTERNAL",
+    "source": "external",
+    "isTruthSocial": false,
+    "isInstagram": false,
+    "isBinanceSquare": false,
+    "isTikTok": true,
+    "j7tiktok": true,
+    "platform": "TIKTOK",
+    "tiktokUrl": "https://www.tiktok.com/@khaby.lame/video/7300000000000000000",
+    "tiktokEventType": "UPLOAD",
+    "tiktokKind": "video",
+    "tiktokVideoId": "7300000000000000000",
+    "tweetUrl": "https://www.tiktok.com/@khaby.lame/video/7300000000000000000",
+    "isRetweet": false,
+    "isQuote": false,
+    "isReply": false,
+    "author": {
+      "name": "Khabane lame",
+      "handle": "khaby.lame",
+      "avatar": "https://p16-sign.tiktokcdn.com/khaby.jpeg",
+      "verified": true
+    },
+    "text": "When the tutorial is 10 minutes but the fix is 2 seconds #learnontiktok #fyp",
+    "media": {
+      "images": ["https://p16-sign.tiktokcdn.com/cover.jpg"],
+      "videos": [{ "url": "https://v16m.tiktokcdn.com/video.mp4", "poster": "https://p16-sign.tiktokcdn.com/poster.jpg" }],
+      "thumbnails": ["https://p16-sign.tiktokcdn.com/cover.jpg"]
+    },
+    "hashtags": ["learnontiktok", "fyp"],
+    "duration": 15
+  },
+  {
+    "id": "dQw4w9WgXcQ",
+    "createdAt": "2026-09-27T14:03:00.000Z",
+    "type": "EXTERNAL",
+    "source": "external",
+    "isYouTube": true,
+    "j7youtube": true,
+    "platform": "YOUTUBE",
+    "youtubeUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "youtubeVideoId": "dQw4w9WgXcQ",
+    "youtubeChannelId": "UC0patpmwYbhcEUap0bTX3JQ",
+    "youtubeChannelUrl": "https://www.youtube.com/channel/UC0patpmwYbhcEUap0bTX3JQ",
+    "tweetUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "author": { "name": "Roaring Kitty", "handle": "RoaringKitty", "avatar": null },
+    "text": "One more time, for the people in the back",
+    "media": { "images": ["https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"], "videos": [], "thumbnails": [] }
+  },
+  {
+    "id": "bsq-123456789",
+    "createdAt": 1790517900000,
+    "type": "EXTERNAL",
+    "source": "external",
+    "isBinanceSquare": true,
+    "platform": "BINANCE SQUARE",
+    "binanceSquareUrl": "https://www.binance.com/en/square/post/123456789",
+    "tweetUrl": "https://www.binance.com/en/square/post/123456789",
+    "author": { "name": "CZ", "handle": "cz_binance", "avatar": "https://public.bnbstatic.com/cz.png" },
+    "text": "4",
+    "media": { "images": [], "videos": [], "thumbnails": [] }
+  },
+  {
+    "id": "DdM0Ee4D1oT",
+    "createdAt": "2026-09-12T20:11:00Z",
+    "author": { "id": "2", "handle": "complex", "name": "COMPLEX" },
+    "type": "EXTERNAL",
+    "text": "an instagram post",
+    "isRetweet": false,
+    "isQuote": false,
+    "isReply": false,
+    "media": { "images": ["https://scontent.cdninstagram.com/v/example.jpg?x=1"], "videos": [] },
+    "tweetUrl": "https://www.instagram.com/p/DdM0Ee4D1oT/"
+  },
+  {
+    "id": "mystery-1",
+    "createdAt": "2026-09-27T14:04:00.000Z",
+    "type": "EXTERNAL",
+    "source": "external",
+    "author": { "name": "Someone", "handle": "someone" },
+    "text": "a post from a platform nobody knows",
+    "tweetUrl": "https://example.social/posts/1",
+    "media": { "images": [], "videos": [] }
+  }
+]

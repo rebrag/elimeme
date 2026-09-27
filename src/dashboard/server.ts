@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Address } from "viem";
 import { z } from "zod";
@@ -19,6 +20,7 @@ import { PrivyAuthError } from "../long/privy.js";
 import { BotError, type BotService } from "./bots.js";
 import { ClaimError, type ClaimService } from "./claims.js";
 import { DeployError, type DeployService } from "./deploy.js";
+import type { FeedService } from "./feed.js";
 import { ImageError, type TokenImageProxy } from "./images.js";
 import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
@@ -71,6 +73,8 @@ export interface ServerDeps {
   spend: Pick<SpendReader, "view">;
   /** Posts by id, for the previews. */
   tweets: Pick<TweetService, "get">;
+  /** The dashboard's own feed, served whole and as a stream of changes. */
+  feed: Pick<FeedService, "snapshot" | "subscribe">;
   deploy: DeployApi;
   settings: SettingsDeps;
   rules: RulesDeps;
@@ -129,6 +133,10 @@ async function parseBody<T>(c: Context, schema: z.ZodType<T>, code = "invalid_bo
 
 /** A tweet id is a snowflake: digits only. */
 const TWEET_ID = /^\d{1,25}$/;
+/** A post from any platform: X's snowflakes, Instagram shortcodes, YouTube video ids, and the like. */
+const POST_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** How often the event stream says something when the feed is quiet, so a proxy never times it out. */
+const STREAM_PING_MS = 15_000;
 const PidBody = z.object({ pid: z.number().int().positive() });
 const StopBody = PidBody.extend({ drainTimeoutMs: z.number().int().positive().max(3_600_000).optional() });
 const SettingsBody = z.object({ revision: z.number().int().nonnegative(), patch: SettingsPatchSchema });
@@ -139,7 +147,7 @@ const RulesBody = z.object({
 });
 const RawRulesBody = z.object({ etag: z.string().min(1), raw: z.string() });
 
-const tweetId = z.string().regex(TWEET_ID, "must be a tweet id");
+const tweetId = z.string().regex(POST_ID, "must be a post id");
 const DeployBody = z.object({
   tweetId,
   name: z.string().trim().min(1).max(40),
@@ -255,6 +263,44 @@ export function createDashboardApp(d: ServerDeps): Hono {
     const tweet = await d.tweets.get(id);
     if (!tweet) return c.json<ApiError>({ error: "Tweet unavailable", code: "tweet_unavailable" }, 404);
     return c.json(tweet);
+  });
+
+  // ---- the feed ----
+
+  app.get("/api/feed", (c) => c.json(d.feed.snapshot()));
+
+  // One frame with everything, then every change as it happens; the browser reconnects on its own and gets a
+  // fresh snapshot each time, so nothing is replayed.
+  app.get("/api/feed/events", (c) => {
+    c.header("Cache-Control", "no-cache");
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (stream) => {
+      const snapshot = d.feed.snapshot();
+      await stream.writeSSE({
+        event: "snapshot",
+        id: String(snapshot.seq),
+        data: JSON.stringify({ seq: snapshot.seq, type: "snapshot", snapshot }),
+      });
+      let open = true;
+      const unsubscribe = d.feed.subscribe((event) => {
+        if (!open) return;
+        void stream.writeSSE({ event: event.type, id: String(event.seq), data: JSON.stringify(event) }).catch(() => {
+          open = false;
+        });
+      });
+      stream.onAbort(() => {
+        open = false;
+        unsubscribe();
+      });
+      while (open) {
+        await stream.sleep(STREAM_PING_MS);
+        if (!open) break;
+        await stream.write(": ping\n\n").catch(() => {
+          open = false;
+        });
+      }
+      unsubscribe();
+    });
   });
 
   // ---- manual deploy ----
