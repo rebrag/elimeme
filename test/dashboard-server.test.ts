@@ -238,6 +238,7 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     mime: "image/png",
     bytes: 4,
     borrowed: null,
+    generated: null,
   };
   const deploy = {
     list: vi.fn(() => Promise.resolve([pendingDeploy])),
@@ -256,7 +257,14 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
       }),
     ),
     ideas: vi.fn((tweetId: string, pair?: string) =>
-      Promise.resolve({ tweetId, pair: pair ?? "TSLA", pairOutcome: "rule", candidates: [], keyword: "k" }),
+      Promise.resolve({
+        tweetId,
+        pair: pair ?? "TSLA",
+        pairOutcome: "rule",
+        candidates: [],
+        keyword: "k",
+        prompt: { model: "claude-sonnet-5", system: "You name memecoins", user: "Tweet by @toly" },
+      }),
     ),
     stageUrl: vi.fn((url: string, source: string) => Promise.resolve({ ...staged, source })),
     stageUpload: vi.fn((file: { bytes: Uint8Array; mime: string }) =>
@@ -339,10 +347,11 @@ const tweetView: TweetView = {
   mediaUrls: [],
   kind: "quote",
   createdAt: "2026-09-26T23:25:48.000Z",
-  stats: { likes: 24, replies: 2, retweets: null },
+  stats: { likes: 24, replies: 2, retweets: null, views: null },
   replyTo: null,
   parent: null,
   fetchedAt: "now",
+  profile: null,
 };
 
 const guarded = { "X-Requested-With": REQUEST_HEADER_VALUE };
@@ -366,7 +375,7 @@ describe("dashboard API", () => {
     const { app, tweets } = build();
     const ok = await app.request("/api/tweets/2103989443711598610");
     expect(ok.status).toBe(200);
-    expect(((await ok.json()) as TweetView).stats).toEqual({ likes: 24, replies: 2, retweets: null });
+    expect(((await ok.json()) as TweetView).stats).toEqual({ likes: 24, replies: 2, retweets: null, views: null });
     const gone = await app.request("/api/tweets/1");
     expect(gone.status).toBe(404);
     expect(((await gone.json()) as ApiError).code).toBe("tweet_unavailable");

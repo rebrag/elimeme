@@ -136,7 +136,9 @@ describe("instance registry", () => {
       createdAt: null,
       text: "",
       mediaUrls: [],
+      stats: null,
     });
+    expect(read?.recentTweets[0]).toMatchObject({ followers: null, joinedAt: null, originalAuthor: null });
   });
 
   it("round-trips the control file and clears it with the instance", async () => {

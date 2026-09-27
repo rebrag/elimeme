@@ -64,6 +64,7 @@ function statsOf(obj: Rec): TweetStats {
     likes: count(obj["favorite_count"]),
     replies: count(obj["conversation_count"]) ?? count(obj["reply_count"]),
     retweets: count(obj["retweet_count"]),
+    views: null,
   };
 }
 

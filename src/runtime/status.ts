@@ -155,7 +155,17 @@ export class BotStatus {
       verified: tweet.verified ?? false,
       mediaUrls: tweet.mediaUrls.slice(0, 4),
       kind: tweet.kind,
+      originalAuthor: tweet.originalAuthor
+        ? {
+            handle: tweet.originalAuthor.handle,
+            name: tweet.originalAuthor.name,
+            avatarUrl: tweet.originalAuthor.avatarUrl ?? null,
+            verified: tweet.originalAuthor.verified ?? false,
+          }
+        : null,
       label: tweet.label ?? null,
+      followers: tweet.followers ?? null,
+      joinedAt: tweet.joinedAt ?? null,
       createdAt: tweet.createdAt.toISOString(),
       receivedAt: tweet.receivedAt.toISOString(),
       parent: tweet.parent
@@ -169,6 +179,7 @@ export class BotStatus {
             createdAt: tweet.parent.createdAt ?? null,
             text: clip(tweet.parent.text),
             mediaUrls: tweet.parent.mediaUrls.slice(0, 4),
+            stats: tweet.parent.stats ?? null,
           }
         : null,
       rule: null,

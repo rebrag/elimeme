@@ -1,7 +1,8 @@
 import type { TweetFetcher } from "../feed/parent.js";
 import type { ParentTweet, TweetDetail, TweetEvent } from "../feed/types.js";
 import type { Logger } from "../logger.js";
-import type { DashboardStore } from "./store.js";
+import type { ProfileService } from "./profiles.js";
+import type { DashboardStore, StoredTweet } from "./store.js";
 import type { NestedTweetView, TweetView } from "./types.js";
 
 /** Bumped when a fetched record gains fields; a cached record from an older version is fetched once more. */
@@ -24,8 +25,8 @@ function nested(p: ParentTweet): NestedTweetView {
   };
 }
 
-/** The wire shape of a fetched post, minus the stamps the store adds. */
-export function toTweetView(d: TweetDetail): Omit<TweetView, "fetchedAt" | "version"> {
+/** The wire shape of a fetched post, minus the stamps the store adds and the profile laid over on read. */
+export function toTweetView(d: TweetDetail): Omit<StoredTweet, "fetchedAt" | "version"> {
   return {
     id: d.id,
     url: d.url,
@@ -81,14 +82,17 @@ export interface TweetServiceDeps {
   store: DashboardStore;
   /** X's public embed endpoint in production. */
   fetcher: TweetFetcher;
+  /** The author's followers and join date, which the embed endpoint does not carry. */
+  profiles: Pick<ProfileService, "get">;
   log: Logger;
   now?: () => number;
 }
 
 /**
- * Posts by id, from the store or X (then stored for good: posts do not change). A record fetched by an older
- * build lacks the counts and the nested post, so it is fetched once more; when X will not serve it any more the
- * old record stays. A miss is not retried for a while, so a page polling every few seconds cannot hammer X.
+ * Posts by id, from the store or X (then stored for good: posts do not change), each served with its author's
+ * profile as last looked up. A record fetched by an older build lacks the counts and the nested post, so it is
+ * fetched once more; when X will not serve it any more the old record stays. A miss is not retried for a while,
+ * so a page polling every few seconds cannot hammer X.
  */
 export class TweetService {
   private readonly misses = new Map<string, number>();
@@ -99,6 +103,12 @@ export class TweetService {
   }
 
   async get(id: string): Promise<TweetView | null> {
+    const record = await this.record(id);
+    if (!record) return null;
+    return { ...record, profile: await this.d.profiles.get(record.authorHandle) };
+  }
+
+  private async record(id: string): Promise<StoredTweet | null> {
     const cached = this.d.store.getTweet(id);
     if (cached && cached.version >= TWEET_VIEW_VERSION) return cached;
     const lastMiss = this.misses.get(id);

@@ -4,9 +4,9 @@
  * Bigints travel as decimal strings; USD values are numbers, null when a price source was unavailable.
  */
 import type { Address, Hex } from "viem";
-import type { TweetKind, TweetStats } from "../feed/types.js";
+import type { AuthorProfile, TweetKind, TweetStats } from "../feed/types.js";
 
-export type { TweetKind, TweetStats };
+export type { AuthorProfile, TweetKind, TweetStats };
 
 export type ClaimStatus = "pending" | "confirmed" | "failed";
 
@@ -161,6 +161,11 @@ export interface TweetView extends TweetContent {
   /** The quoted or answered post, when X served it. */
   parent: NestedTweetView | null;
   fetchedAt: string;
+  /**
+   * The author's followers and join date, looked up separately (X's embed endpoint has neither) and laid over the
+   * record when it is served; null when no lookup has succeeded yet.
+   */
+  profile: AuthorProfile | null;
 }
 
 /** Where the dashboard learned of a launch: the bot's own log, or the chain (launched from this wallet elsewhere). */
@@ -328,6 +333,22 @@ export interface StagedImage {
   bytes: number;
   /** The gmgn coin a found logo was copied from. */
   borrowed: BorrowedLogo | null;
+  /** For a picture the image model drew: the model and the exact prompt it was sent. */
+  generated: GeneratedPrompt | null;
+}
+
+export interface GeneratedPrompt {
+  model: string;
+  prompt: string;
+}
+
+/** What the namer was sent for a suggestion, so the page can show it. */
+export interface NamerPrompt {
+  model: string;
+  /** The system prompt as one text, the versioned sections and the pair list joined. */
+  system: string;
+  /** The user message: the tweet, its parent, and the pair. */
+  user: string;
 }
 
 export interface DeployRequest {
@@ -375,6 +396,7 @@ export interface DeployIdeas {
   pairOutcome: PairOutcome;
   candidates: { ticker: string; name: string; imagePrompt: string }[];
   keyword: string;
+  prompt: NamerPrompt;
 }
 
 export interface TickerCheck {
@@ -482,13 +504,32 @@ export interface FeedParent {
   /** Usually empty: the feed names the author and the dashboard fetches the rest on demand. */
   text: string;
   mediaUrls: string[];
+  /** The parent's counts as the feed reported them, views included; null when it gave none. */
+  stats: TweetStats | null;
+}
+
+/** The account whose post a repost repeats, as far as the feed described it. */
+export interface FeedAuthor {
+  handle: string;
+  name: string;
+  avatarUrl: string | null;
+  verified: boolean;
 }
 
 /** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
 export interface FeedTweet extends TweetContent {
   kind: TweetKind;
+  /**
+   * For a retweet: who wrote the post. The author fields name the account that reposted it (that is whom the
+   * rules match on) while the id, text and pictures are the original post's; null for anything but a retweet.
+   */
+  originalAuthor: FeedAuthor | null;
   /** How j7tracker labels the account ("Crypto trader / KOL"); null when the feed gave none. */
   label: string | null;
+  /** The author's follower count as the feed reported it with the tweet; null when it gave none. */
+  followers: number | null;
+  /** When the author's account was created (ISO); the feed says so for a few accounts only. */
+  joinedAt: string | null;
   /** When it was posted, and when the feed delivered it. */
   createdAt: string;
   receivedAt: string;

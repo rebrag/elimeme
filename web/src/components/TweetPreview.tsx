@@ -1,9 +1,16 @@
 import { useState, type ReactNode } from "react";
-import type { FeedParent, NestedTweetView, TweetContent, TweetKind, TweetStats } from "../../../src/dashboard/types.js";
+import type {
+  FeedAuthor,
+  FeedParent,
+  NestedTweetView,
+  TweetContent,
+  TweetKind,
+  TweetStats,
+} from "../../../src/dashboard/types.js";
 import { useNow } from "../hooks/useNow.js";
 import { useTweetDetail } from "../hooks/useTweetDetail.js";
-import { formatCount, formatDate, timeAgo } from "../lib/format.js";
-import { ExternalIcon, HeartIcon, ReplyIcon, RepostIcon, VerifiedIcon, XIcon } from "./Icons.js";
+import { formatCount, formatDate, formatMonthYear, timeAgo } from "../lib/format.js";
+import { ExternalIcon, EyeIcon, HeartIcon, ReplyIcon, RepostIcon, VerifiedIcon, XIcon } from "./Icons.js";
 
 /** Short label for a tweet's kind; empty for an original post, which needs none. */
 export const KIND_COPY: Record<TweetKind, string> = {
@@ -54,13 +61,18 @@ function MediaGrid({ urls }: { urls: string[] }) {
   );
 }
 
-/** Replies, reposts and likes; a count X never gave is left out, and a row with nothing to say is not shown. */
+/**
+ * Replies, reposts, likes and views; a count the source never gave is left out, and a row with nothing to say is
+ * not shown.
+ */
 function StatsRow({ stats, className }: { stats: TweetStats | null | undefined; className?: string }) {
-  if (!stats || (stats.replies === null && stats.retweets === null && stats.likes === null)) return null;
+  if (!stats) return null;
   const items: { icon: ReactNode; value: number; title: string }[] = [];
   if (stats.replies !== null) items.push({ icon: <ReplyIcon />, value: stats.replies, title: "Replies" });
   if (stats.retweets !== null) items.push({ icon: <RepostIcon />, value: stats.retweets, title: "Reposts" });
   if (stats.likes !== null) items.push({ icon: <HeartIcon />, value: stats.likes, title: "Likes" });
+  if (stats.views !== null) items.push({ icon: <EyeIcon />, value: stats.views, title: "Views" });
+  if (items.length === 0) return null;
   return (
     <ul className={`tweet-card__stats${className ? ` ${className}` : ""}`} aria-label="Engagement">
       {items.map((i) => (
@@ -123,8 +135,13 @@ export interface TweetPreviewProps {
   kind?: TweetKind | undefined;
   /** The post a reply answers or a quote wraps, as far as the source knew it. */
   parent?: ParentContent | null | undefined;
+  /** For a retweet: who wrote the post, while `tweet` names the account that reposted it. */
+  originalAuthor?: FeedAuthor | null | undefined;
   /** How j7tracker labels the account, shown where X would show the bio. */
   label?: string | null | undefined;
+  /** The author's followers and join date as the feed reported them; the fetched profile fills in the rest. */
+  followers?: number | null | undefined;
+  joinedAt?: string | null | undefined;
   stats?: TweetStats | null | undefined;
   /**
    * When set, the post is fetched in full from the dashboard on open (X's counts, the blue check, the quoted or
@@ -142,7 +159,7 @@ function contextLine(kind: TweetKind | undefined, handle: string | undefined): s
     case "quote":
       return handle ? `Quoting @${handle}` : "Quote post";
     case "retweet":
-      return "Repost";
+      return handle ? `Reposted by @${handle}` : "Repost";
     case "external":
       return "Not an X post";
     default:
@@ -161,7 +178,10 @@ export function TweetPreview({
   postedAt,
   kind,
   parent,
+  originalAuthor,
   label,
+  followers,
+  joinedAt,
   stats,
   detailId,
   children,
@@ -174,22 +194,40 @@ export function TweetPreview({
   const shownKind = kind ?? detail?.kind;
   const shownParent = detail?.parent ?? parent ?? null;
   const parentHandle = shownParent?.authorHandle ?? detail?.replyTo?.handle;
-  const context = contextLine(shownKind, parentHandle);
-  const posted = postedAt ?? detail?.createdAt ?? null;
+  // A retweet's feed record names the account that reposted; the card is about the post, so it names its writer.
+  const repost = shownKind === "retweet" && content ? content : null;
+  const context = contextLine(shownKind, repost ? repost.authorHandle : parentHandle);
+  // The feed stamps a repost with the moment of the repost; the card is about the post, so X's date wins there.
+  const posted = (repost ? detail?.createdAt : null) ?? postedAt ?? detail?.createdAt ?? null;
   const shownStats = detail?.stats ?? stats ?? null;
-  const verified = detail?.verified ?? content?.verified ?? false;
+  const author: Pick<TweetContent, "authorName" | "authorHandle" | "avatarUrl" | "verified"> | null = repost
+    ? detail
+      ? { ...detail }
+      : originalAuthor
+        ? {
+            authorName: originalAuthor.name,
+            authorHandle: originalAuthor.handle,
+            avatarUrl: originalAuthor.avatarUrl,
+            verified: originalAuthor.verified,
+          }
+        : content
+    : content && { ...content, verified: detail?.verified ?? content.verified };
+  // The feed's follower count came with the tweet, so it is the fresher one; the lookup adds the join date. For a
+  // repost the feed's numbers are the reposter's, so only the looked-up profile of the writer counts.
+  const shownFollowers = (repost ? null : followers) ?? detail?.profile?.followers ?? null;
+  const shownJoined = (repost ? null : joinedAt) ?? detail?.profile?.joinedAt ?? null;
   return (
     <article className="tweet-card">
-      {content ? (
+      {content && author ? (
         <>
           <header className="tweet-card__head">
-            <TweetAvatar tweet={content} />
+            <TweetAvatar tweet={author} />
             <span className="tweet-card__who">
               <span className="tweet-card__name">
-                <Author name={content.authorName} verified={verified} />
+                <Author name={author.authorName} verified={author.verified} />
               </span>
               <span className="tweet-card__handle">
-                @{content.authorHandle}
+                @{author.authorHandle}
                 {posted ? ` · ${timeAgo(posted, now)}` : ""}
               </span>
             </span>
@@ -205,6 +243,21 @@ export function TweetPreview({
               <ExternalIcon />
             </a>
           </header>
+          {(shownJoined || shownFollowers !== null) && (
+            <p className="tweet-card__profile">
+              {shownJoined && (
+                <span title={formatDate(shownJoined)}>
+                  Joined <b>{formatMonthYear(shownJoined)}</b>
+                </span>
+              )}
+              {shownJoined && shownFollowers !== null && " · "}
+              {shownFollowers !== null && (
+                <span title={`${shownFollowers.toLocaleString()} followers`}>
+                  <b>{formatCount(shownFollowers)}</b> Followers
+                </span>
+              )}
+            </p>
+          )}
           {label && <p className="tweet-card__label">{label}</p>}
           {context && <p className="tweet-card__context">{context}</p>}
           <p className="tweet-card__text">

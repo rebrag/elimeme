@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
 import type { CoinNamer, NamingOptions, Pairing } from "../src/brain/claude.js";
-import type { ImageService } from "../src/brain/images.js";
+import { scenePrompt, type ImageService } from "../src/brain/images.js";
+import { INTRO } from "../src/brain/namer-prompts.js";
 import type { GmgnCoin, GmgnLogoFinder } from "../src/brain/reuse.js";
 import type { Pair } from "../src/config/pairs.js";
 import { DeployError, DeployService, MAX_FOUND_LOGOS } from "../src/dashboard/deploy.js";
@@ -64,10 +65,11 @@ const tweet: TweetView = {
   mediaUrls: ["https://pbs.twimg.com/media/one.jpg"],
   kind: "quote",
   createdAt: "2026-09-26T23:25:48.000Z",
-  stats: { likes: 24, replies: 2, retweets: null },
+  stats: { likes: 24, replies: 2, retweets: null, views: null },
   replyTo: null,
   parent: null,
   fetchedAt: "now",
+  profile: null,
 };
 const prepared: PreparedLaunch = {
   to: "0x1111111111111111111111111111111111111111",
@@ -250,8 +252,18 @@ describe("DeployService", () => {
     const fixed = await h.service.ideas(tweet.id, "tsla");
     expect(fixed).toMatchObject({ tweetId: tweet.id, pair: "TSLA", pairOutcome: "rule", keyword: "kant" });
     expect(fixed.candidates[0]?.ticker).toBe("KANT");
+    // The page can show exactly what the namer was sent: the settings' model, the composed system prompt, the message.
+    expect(fixed.prompt.model).toBe("claude-sonnet-5");
+    expect(fixed.prompt.system.startsWith(INTRO)).toBe(true);
+    expect(fixed.prompt.system).not.toContain("Choosing the pair");
+    expect(fixed.prompt.user).toBe(
+      `Tweet by @toly (toly):\n"""They Kant explain it"""\nThe tweet has 1 image(s).\nPaired stock: TSLA (Tesla).`,
+    );
     const chosen = await h.service.ideas(tweet.id);
     expect(chosen).toMatchObject({ pair: "OPENAIx1L", pairOutcome: "chosen" });
+    expect(chosen.prompt.system).toContain("Choosing the pair");
+    expect(chosen.prompt.system).toContain("- OPENAIx1L: OpenAI");
+    expect(chosen.prompt.user).toContain("Pair: choose it from the list");
     const calls = h.coinIdea.mock.calls;
     // The unavailable pair is never offered, and the call is booked to the tweet as a manual launch.
     const second = calls[1]?.[1];
@@ -280,6 +292,12 @@ describe("DeployService", () => {
     const h = harness();
     const staged = await h.service.stageGenerated(tweet.id, "A philosopher shrugging", "TSLA");
     expect(staged).toMatchObject({ source: "generated", mime: "image/png", bytes: 1 });
+    // The picture remembers the full prompt it was drawn from, the same text `generateFresh` composes.
+    expect(staged.generated).toEqual({ model: "gpt-image-1", prompt: scenePrompt("A philosopher shrugging", "Tesla") });
+    expect(staged.generated?.prompt).toContain("A philosopher shrugging. Playful internet meme style");
+    expect(JSON.parse(await readFile(join(dir, "deploy", `${staged.id}.json`), "utf8"))).toMatchObject({
+      generated: staged.generated,
+    });
     expect(h.generateFresh).toHaveBeenCalledWith("A philosopher shrugging", "Tesla", tweet.id, 40_000, {
       tweetId: tweet.id,
       handle: "toly",

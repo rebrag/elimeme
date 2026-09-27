@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BaseError, type Address, type PublicClient } from "viem";
 import type { CoinNamer } from "../brain/claude.js";
-import { NAME_MAX_LEN } from "../brain/claude.js";
-import { extensionFor, type ImageService } from "../brain/images.js";
-import type { Pairing } from "../brain/namer-prompts.js";
+import { coinIdeaPrompt, NAME_MAX_LEN } from "../brain/claude.js";
+import { extensionFor, scenePrompt, type ImageService } from "../brain/images.js";
+import { composeSystem, type Pairing } from "../brain/namer-prompts.js";
 import { borrowedFrom, rankCandidates, type GmgnLogoFinder } from "../brain/reuse.js";
 import { pairChoices, type Pair } from "../config/pairs.js";
 import { DEFAULT_DESCRIPTION } from "../config/rules.js";
@@ -24,6 +24,7 @@ import type {
   DeployIdeas,
   DeployRecord,
   DeployRequest,
+  GeneratedPrompt,
   Settings,
   SpendTag,
   StagedImage,
@@ -92,6 +93,8 @@ interface StagedMeta {
   mime: string;
   bytes: number;
   borrowed: StagedImage["borrowed"];
+  /** Absent on sidecars written before the prompt was kept. */
+  generated?: GeneratedPrompt | null;
 }
 
 export function stagedImagePath(id: string): string {
@@ -176,8 +179,10 @@ export class DeployService {
       if (!fallback) throw new DeployError("No pair is available to launch against", 422, "no_pairs");
       pairing = { mode: "namer", choices, fallback };
     }
-    const named = await this.d.brain.coinIdea(tweetEventFromView(tweet), pairing, {
-      versions: { ticker: settings.tickerSource, name: settings.nameSource },
+    const event = tweetEventFromView(tweet);
+    const versions = { ticker: settings.tickerSource, name: settings.nameSource };
+    const named = await this.d.brain.coinIdea(event, pairing, {
+      versions,
       tag: this.tag(tweet.id, tweet.authorHandle),
     });
     return {
@@ -186,6 +191,14 @@ export class DeployService {
       pairOutcome: named.pairOutcome,
       candidates: named.idea.candidates,
       keyword: named.idea.keyword,
+      // The same composition the namer just ran with, so the page can show what was asked.
+      prompt: {
+        model: settings.claudeModel,
+        system: composeSystem(versions, pairing)
+          .map((block) => block.text)
+          .join("\n\n"),
+        user: coinIdeaPrompt(event, pairing),
+      },
     };
   }
 
@@ -227,7 +240,9 @@ export class DeployService {
     } catch (err) {
       throw new DeployError(`Image generation failed: ${shortMessage(err)}`, 502, "generate_failed");
     }
-    return this.stage(picture.bytes, picture.mime, "generated", null);
+    // The prompt as `generateFresh` composes it, kept with the picture so the page can show it.
+    const generated = { model: settings.imageModel, prompt: scenePrompt(scene, pair.name) };
+    return this.stage(picture.bytes, picture.mime, "generated", null, generated);
   }
 
   /**
@@ -286,13 +301,14 @@ export class DeployService {
     mime: string,
     source: StagedSource,
     borrowed: StagedImage["borrowed"],
+    generated: GeneratedPrompt | null = null,
   ): Promise<StagedImage> {
     const type = mime.split(";")[0]?.trim().toLowerCase() ?? "";
     if (!type.startsWith("image/")) throw new DeployError(`Not an image (${type || "no type"})`, 422, "bad_image");
     if (bytes.length === 0) throw new DeployError("The picture is empty", 422, "bad_image");
     if (bytes.length > MAX_IMAGE_BYTES) throw new DeployError("The picture is over 8 MB", 422, "bad_image");
     const id = randomUUID();
-    const meta: StagedMeta = { source, mime: type, bytes: bytes.length, borrowed };
+    const meta: Required<StagedMeta> = { source, mime: type, bytes: bytes.length, borrowed, generated };
     await mkdir(this.dir, { recursive: true });
     await writeFile(this.file(id, type), bytes);
     await writeFile(this.metaFile(id), JSON.stringify(meta), "utf8");

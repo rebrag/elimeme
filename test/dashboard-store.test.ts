@@ -126,7 +126,7 @@ describe("DashboardStore", () => {
       mediaUrls: [],
       kind: "quote",
       createdAt: null,
-      stats: { likes: 1, replies: 0, retweets: null },
+      stats: { likes: 1, replies: 0, retweets: null, views: null },
       replyTo: null,
       parent: {
         id: "0",
@@ -138,13 +138,28 @@ describe("DashboardStore", () => {
         verified: false,
         mediaUrls: [],
         createdAt: null,
-        stats: { likes: 5, replies: 2, retweets: 1 },
+        stats: { likes: 5, replies: 2, retweets: 1, views: null },
       },
     });
     expect(written.version).toBe(2);
     await store.flush();
     const again = await open();
     expect(again.getTweet("2")).toEqual(written);
+  });
+
+  it("keeps author profiles by handle, the newest two thousand", async () => {
+    const store = await open();
+    const written = store.putProfile("toly", { followers: 12, joinedAt: null }, "2026-09-27T00:00:00.000Z");
+    expect(written).toEqual({ followers: 12, joinedAt: null, fetchedAt: "2026-09-27T00:00:00.000Z" });
+    await store.flush();
+    expect((await open()).getProfile("toly")).toEqual(written);
+    for (let i = 0; i < 2000; i++) {
+      store.putProfile(`h${i}`, { followers: i, joinedAt: null }, new Date(1_700_000_000_000 + i * 1000).toISOString());
+    }
+    // toly's lookup is the newest of all, so the oldest of the batch made room for it.
+    expect(store.getProfile("toly")).toEqual(written);
+    expect(store.getProfile("h0")).toBeUndefined();
+    expect(store.getProfile("h1")).toBeDefined();
   });
 
   it("tracks the latest and pending claim per token, newest first", async () => {
