@@ -87,30 +87,49 @@ describe("TokenImageProxy", () => {
     expect(c?.etag).toBe(a?.etag);
   });
 
-  it("treats the resizer's redirect loop and a 404 as no image, remembered for a while", async () => {
+  it("treats the resizer's redirect loop and a 404 as no image, remembered for seconds", async () => {
     const { proxy, calls, advance } = build([
       { status: 307, headers: { location: SOURCE } },
       { status: 404 },
       { status: 200, type: "image/png" },
     ]);
     expect(await proxy.get(TOKEN, SOURCE)).toBeNull();
+    advance(20 * 1000);
     expect(await proxy.get(TOKEN, SOURCE)).toBeNull();
     expect(calls).toHaveLength(1);
-    advance(6 * 60 * 1000);
+    // A coin launched a minute ago has no logo until long.xyz resizes its picture; ask again soon.
+    advance(15 * 1000);
     expect(await proxy.get(TOKEN, SOURCE)).toBeNull();
     expect(calls).toHaveLength(2);
-    advance(6 * 60 * 1000);
+    advance(35 * 1000);
     expect((await proxy.get(TOKEN, SOURCE))?.mime).toBe("image/png");
     expect(calls).toHaveLength(3);
   });
 
+  it("asks the real URL at once when it differs from the one that missed", async () => {
+    // Before long.xyz indexes a new coin the dashboard can only guess `<address>.png`; the asset record then names
+    // the real picture, here a webp.
+    const real = SOURCE.replace(/\.png$/, ".webp");
+    const { proxy, calls } = build([
+      { status: 307, headers: { location: SOURCE } },
+      { status: 200, type: "image/webp" },
+    ]);
+    expect(await proxy.get(TOKEN, SOURCE)).toBeNull();
+    expect((await proxy.get(TOKEN, real))?.mime).toBe("image/webp");
+    expect(calls).toHaveLength(2);
+  });
+
   it("surfaces a Cloudflare challenge as an ImageError and does not hammer upstream", async () => {
-    const { proxy, calls, log } = build([{ status: 403, type: "text/html", headers: { "cf-mitigated": "challenge" } }]);
+    const { proxy, calls, log, advance } = build([
+      { status: 403, type: "text/html", headers: { "cf-mitigated": "challenge" } },
+    ]);
     await expect(proxy.get(TOKEN, SOURCE)).rejects.toMatchObject({
       name: "ImageError",
       status: 502,
       code: "upstream_challenge",
     });
+    // Failures are held far longer than "no image yet".
+    advance(4 * 60 * 1000);
     await expect(proxy.get(TOKEN, SOURCE)).rejects.toBeInstanceOf(ImageError);
     expect(calls).toHaveLength(1);
     expect(log.warn).toHaveBeenCalledTimes(1);
