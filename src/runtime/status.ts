@@ -22,6 +22,50 @@ function clip(text: string): string {
   return text.length > FEED_TEXT_LIMIT ? `${text.slice(0, FEED_TEXT_LIMIT - 1)}…` : text;
 }
 
+/** A feed tweet the way the registry record and the dashboard's own feed both carry it: clipped, nulls for blanks. */
+export function feedTweetOf(tweet: TweetEvent): Omit<FeedTweet, "rule" | "outcome" | "detail"> {
+  return {
+    id: tweet.id,
+    url: tweet.url,
+    text: clip(tweet.text),
+    authorName: tweet.authorName,
+    authorHandle: tweet.authorHandle,
+    avatarUrl: tweet.avatarUrl ?? null,
+    verified: tweet.verified ?? false,
+    mediaUrls: tweet.mediaUrls.slice(0, 4),
+    videoUrls: (tweet.videoUrls ?? []).slice(0, 4),
+    kind: tweet.kind,
+    platform: tweet.platform ?? "x",
+    originalAuthor: tweet.originalAuthor
+      ? {
+          handle: tweet.originalAuthor.handle,
+          name: tweet.originalAuthor.name,
+          avatarUrl: tweet.originalAuthor.avatarUrl ?? null,
+          verified: tweet.originalAuthor.verified ?? false,
+        }
+      : null,
+    label: tweet.label ?? null,
+    followers: tweet.followers ?? null,
+    joinedAt: tweet.joinedAt ?? null,
+    createdAt: tweet.createdAt.toISOString(),
+    receivedAt: tweet.receivedAt.toISOString(),
+    parent: tweet.parent
+      ? {
+          id: tweet.parent.id,
+          url: tweet.parent.url,
+          authorHandle: tweet.parent.authorHandle,
+          authorName: tweet.parent.authorName,
+          avatarUrl: tweet.parent.avatarUrl ?? null,
+          verified: tweet.parent.verified ?? false,
+          createdAt: tweet.parent.createdAt ?? null,
+          text: clip(tweet.parent.text),
+          mediaUrls: tweet.parent.mediaUrls.slice(0, 4),
+          stats: tweet.parent.stats ?? null,
+        }
+      : null,
+  };
+}
+
 export type InstanceIdentity = Pick<
   InstanceRecord,
   | "instanceId"
@@ -145,47 +189,7 @@ export class BotStatus {
     const at = this.stamp();
     this.feed = { ...this.feed, lastEventAt: at, lastTweetAt: at };
     this.handles.add(tweet.authorHandle.toLowerCase());
-    const entry: FeedTweet = {
-      id: tweet.id,
-      url: tweet.url,
-      text: clip(tweet.text),
-      authorName: tweet.authorName,
-      authorHandle: tweet.authorHandle,
-      avatarUrl: tweet.avatarUrl ?? null,
-      verified: tweet.verified ?? false,
-      mediaUrls: tweet.mediaUrls.slice(0, 4),
-      kind: tweet.kind,
-      originalAuthor: tweet.originalAuthor
-        ? {
-            handle: tweet.originalAuthor.handle,
-            name: tweet.originalAuthor.name,
-            avatarUrl: tweet.originalAuthor.avatarUrl ?? null,
-            verified: tweet.originalAuthor.verified ?? false,
-          }
-        : null,
-      label: tweet.label ?? null,
-      followers: tweet.followers ?? null,
-      joinedAt: tweet.joinedAt ?? null,
-      createdAt: tweet.createdAt.toISOString(),
-      receivedAt: tweet.receivedAt.toISOString(),
-      parent: tweet.parent
-        ? {
-            id: tweet.parent.id,
-            url: tweet.parent.url,
-            authorHandle: tweet.parent.authorHandle,
-            authorName: tweet.parent.authorName,
-            avatarUrl: tweet.parent.avatarUrl ?? null,
-            verified: tweet.parent.verified ?? false,
-            createdAt: tweet.parent.createdAt ?? null,
-            text: clip(tweet.parent.text),
-            mediaUrls: tweet.parent.mediaUrls.slice(0, 4),
-            stats: tweet.parent.stats ?? null,
-          }
-        : null,
-      rule: null,
-      outcome: "unmatched",
-      detail: null,
-    };
+    const entry: FeedTweet = { ...feedTweetOf(tweet), rule: null, outcome: "unmatched", detail: null };
     this.recentTweets = [entry, ...this.recentTweets.filter((t) => t.id !== tweet.id)].slice(0, FEED_RECENT_LIMIT);
   }
 
@@ -238,6 +242,7 @@ export class BotStatus {
       recentTweets: this.recentTweets.map((t) => ({
         ...t,
         mediaUrls: [...t.mediaUrls],
+        videoUrls: [...t.videoUrls],
         parent: t.parent ? { ...t.parent, mediaUrls: [...t.parent.mediaUrls] } : null,
       })),
       checks: this.checks.map((c) => ({ ...c })),

@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { io, type Socket } from "socket.io-client";
 import type { Logger } from "../logger.js";
-import { normalizeTweet } from "./normalize.js";
+import { isRec, normalizeTweet, str } from "./normalize.js";
+import { isNoticeEvent, normalizeDeletion, normalizeNotice, type Deletion, type FeedNotice } from "./notices.js";
 import type { TweetEvent } from "./types.js";
 
 export interface J7FeedOptions {
@@ -18,18 +19,66 @@ export interface J7FeedOptions {
   captureLimit?: number | undefined;
 }
 
+/**
+ * A change to a post already delivered: a video that arrived after an Instagram, Truth Social or TikTok post (it
+ * belongs to the newest post of that platform), a YouTube thumbnail by id, a removal (tweet_deleted, or YouTube's
+ * own deletion), or a whole replacement (tweet_update).
+ */
+export type FeedUpdate =
+  | { kind: "video"; platform: "instagram" | "truth" | "tiktok"; videoUrl: string }
+  | { kind: "image"; id: string; imageUrl: string }
+  | ({ kind: "removed" } & Deletion)
+  | { kind: "replace"; tweet: TweetEvent };
+
 export interface J7FeedEvents {
   tweet: [TweetEvent];
   /** Tweets delivered as history right after connect (initialTweets). Never launch on these. */
   backlog: [TweetEvent[]];
+  /** A tracked account changed its profile, pinned a post, followed or unfollowed someone. */
+  notice: [FeedNotice];
+  /** A post already delivered changed or went away. */
+  update: [FeedUpdate];
   connected: [];
   disconnected: [string];
   error: [Error];
 }
 
-/** Default live event names; the j7tracker app listens on "tweet" for new posts. */
-export const DEFAULT_TWEET_EVENTS = ["tweet"];
+/**
+ * Default live event names: the j7tracker app listens on "tweet" for new posts, and treats an "external_message"
+ * without one of the update types as a new post from another platform.
+ */
+export const DEFAULT_TWEET_EVENTS = ["tweet", "external_message"];
 const BACKLOG_EVENT = "initialTweets";
+const EXTERNAL_EVENT = "external_message";
+const DELETED_EVENT = "tweet_deleted";
+const REPLACED_EVENT = "tweet_update";
+
+/** What an external_message means when its `type` is one of these; anything else is a post. */
+function externalUpdate(payload: unknown): FeedUpdate | "ignore" | undefined {
+  if (!isRec(payload)) return undefined;
+  const type = str(payload["type"])?.toUpperCase();
+  const id = str(payload["id"]);
+  switch (type) {
+    case "INSTAGRAM_VIDEO_UPDATE":
+    case "TRUTHSOCIAL_VIDEO_UPDATE":
+    case "TIKTOK_VIDEO_UPDATE": {
+      const videoUrl = str(payload["videoUrl"]);
+      if (!videoUrl) return "ignore";
+      const platform = type.startsWith("INSTAGRAM") ? "instagram" : type.startsWith("TRUTH") ? "truth" : "tiktok";
+      return { kind: "video", platform, videoUrl };
+    }
+    case "YOUTUBE_IMAGE_UPDATE": {
+      const imageUrl = str(payload["imageUrl"]);
+      return id && imageUrl ? { kind: "image", id, imageUrl } : "ignore";
+    }
+    case "YOUTUBE_DELETION":
+      return id ? { kind: "removed", id, at: new Date().toISOString(), author: null, post: null } : "ignore";
+    case "CARD_UPDATE":
+      return "ignore";
+    default:
+      return undefined;
+  }
+}
 
 /**
  * socket.io client for the j7tracker live tweet feed, mirroring the web app:
@@ -90,6 +139,32 @@ export class J7Feed extends EventEmitter<J7FeedEvents> {
         const tweets = list.map((t) => normalizeTweet(t, receivedAt)).filter((t): t is TweetEvent => t !== undefined);
         this.log.info({ count: tweets.length }, "j7 backlog received (not launchable)");
         this.emit("backlog", tweets);
+        return;
+      }
+      if (event === EXTERNAL_EVENT) {
+        const update = externalUpdate(args[0]);
+        if (update === "ignore") return;
+        if (update) {
+          this.log.debug({ update: update.kind }, "external update received");
+          this.emit("update", update);
+          return;
+        }
+      }
+      if (event === DELETED_EVENT) {
+        const deletion = normalizeDeletion(args[0], receivedAt);
+        if (deletion) this.emit("update", { kind: "removed", ...deletion });
+        else this.log.warn({ event }, "tweet_deleted without an id");
+        return;
+      }
+      if (event === REPLACED_EVENT) {
+        const tweet = normalizeTweet(args[0], receivedAt);
+        if (tweet) this.emit("update", { kind: "replace", tweet });
+        return;
+      }
+      if (isNoticeEvent(event)) {
+        const notice = normalizeNotice(event, args[0], receivedAt);
+        if (notice) this.emit("notice", notice);
+        else this.log.warn({ event }, "notice event did not normalize; capture it and extend notices.ts");
         return;
       }
       const wanted = this.opts.tweetEvents ?? DEFAULT_TWEET_EVENTS;

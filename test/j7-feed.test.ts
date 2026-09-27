@@ -8,6 +8,8 @@ import type { Pair } from "../src/config/pairs.js";
 const fixtures = JSON.parse(readFileSync(new URL("./fixtures/j7-tweets.json", import.meta.url), "utf8")) as unknown[];
 /** Three posts off the live socket in Sept 2026: an original with a full author, a reply and a quote. */
 const rich = JSON.parse(readFileSync(new URL("./fixtures/j7-rich.json", import.meta.url), "utf8")) as unknown[];
+/** Posts from the other platforms, shaped as j7tracker's own client builds them, plus a captured Instagram item. */
+const external = JSON.parse(readFileSync(new URL("./fixtures/j7-external.json", import.meta.url), "utf8")) as unknown[];
 const received = new Date("2026-09-12T20:15:00Z");
 const pairs: Pair[] = [
   {
@@ -115,5 +117,41 @@ describe("j7tracker payloads", () => {
     // The older fixture says nothing about any of it.
     expect(normalizeTweet(fixtures[1], received)).toMatchObject({ followers: undefined, joinedAt: undefined });
     expect(normalizeTweet(fixtures[1], received)?.parent?.stats).toBeUndefined();
+  });
+
+  it("tells the platform of every post and keeps their links, pictures and videos", () => {
+    const posts = external.map((p) => normalizeTweet(p, received));
+    expect(posts.map((p) => [p?.platform, p?.kind, p?.authorHandle])).toEqual([
+      ["truth", "external", "realdonaldtrump"],
+      ["instagram", "external", "a16z"],
+      ["tiktok", "external", "khaby.lame"],
+      ["youtube", "external", "roaringkitty"],
+      ["bsq", "external", "cz_binance"],
+      ["instagram", "external", "complex"],
+      ["other", "external", "someone"],
+    ]);
+    expect(posts[0]).toMatchObject({
+      url: "https://truthsocial.com/@realDonaldTrump/posts/115287001234567890",
+      mediaUrls: ["https://static.truthsocial.com/media/steel-thumb.jpg"],
+      videoUrls: [],
+      verified: true,
+    });
+    expect(posts[0]?.createdAt.toISOString()).toBe("2026-09-27T14:00:00.000Z");
+    expect(posts[1]).toMatchObject({
+      url: "https://instagram.com/p/DPq7x2Yk9aB/",
+      mediaUrls: ["https://scontent.cdninstagram.com/v/fund.jpg?x=1"],
+    });
+    // Pictures are the cover, the poster and the thumbnail, each once; the video rides along.
+    expect(posts[2]).toMatchObject({
+      url: "https://www.tiktok.com/@khaby.lame/video/7300000000000000000",
+      mediaUrls: ["https://p16-sign.tiktokcdn.com/cover.jpg", "https://p16-sign.tiktokcdn.com/poster.jpg"],
+      videoUrls: ["https://v16m.tiktokcdn.com/video.mp4"],
+    });
+    expect(posts[3]).toMatchObject({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", avatarUrl: undefined });
+    expect(posts[4]?.createdAt.toISOString()).toBe(new Date(1790517900000).toISOString());
+    expect(posts[5]?.url).toBe("https://www.instagram.com/p/DdM0Ee4D1oT/");
+    // X posts say so, and the old fixtures carry no videos.
+    expect(normalizeTweet(rich[0], received)).toMatchObject({ platform: "x", videoUrls: [] });
+    expect(normalizeTweet(fixtures[3], received)).toMatchObject({ platform: "x", kind: "retweet" });
   });
 });

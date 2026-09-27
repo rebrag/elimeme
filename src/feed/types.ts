@@ -1,4 +1,11 @@
-/** "external" = non-Twitter items j7tracker mixes into the feed (e.g. Instagram posts); never launchable. */
+import type { FeedPlatform } from "./platforms.js";
+
+export type { FeedPlatform };
+
+/**
+ * "external" = a post from any platform but X (Truth Social, Instagram, TikTok, YouTube, Binance Square, Telegram);
+ * shown in the feed, never launchable by a rule.
+ */
 export type TweetKind = "original" | "reply" | "retweet" | "quote" | "external";
 
 /** Engagement counts, each null when the source did not carry it (X's embed endpoint never says the views). */
@@ -74,8 +81,13 @@ export interface TweetEvent {
   /** When the author's account was created (ISO); the feed says so for a few accounts only. */
   joinedAt?: string | undefined;
   text: string;
+  /** Pictures, and the posters or thumbnails of videos. */
   mediaUrls: string[];
+  /** Video files, which the feed carries for the non-X platforms. Absent means none. */
+  videoUrls?: string[] | undefined;
   kind: TweetKind;
+  /** Which platform the post is from; absent means X (the generic fallback and older callers say nothing). */
+  platform?: FeedPlatform | undefined;
   /** Set for replies and quotes when the feed identifies the parent post. */
   parent?: ParentTweet | undefined;
   /**

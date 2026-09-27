@@ -17,13 +17,16 @@ import { BROWSER_USER_AGENT, LONG_APP_ORIGIN } from "../long/constants.js";
  *
  * A logo that storage.long.xyz does not have is not a 404 either: its image resizer redirects to the same URL over
  * and over. Redirects are therefore never followed and any non-2xx is treated as "no image", remembered briefly so
- * the page's periodic refreshes do not re-ask.
+ * the page's periodic refreshes do not re-ask. A coin launched minutes ago is in exactly that state until long.xyz has
+ * resized its picture, so "no image" is held only for seconds and the page's retries reach upstream.
  */
 
 /** A cached logo that is older than this is refetched on the next request; the stale copy is served if that fails. */
 const FRESH_MS = 7 * 24 * 60 * 60 * 1000;
-/** How long an upstream miss (no image, challenge, network error) is remembered before trying again. */
-const MISS_MS = 5 * 60 * 1000;
+/** How long "long.xyz has no image" is remembered before asking again; short because a new coin gets one soon. */
+const NO_IMAGE_MS = 30 * 1000;
+/** How long a failed fetch (challenge, network error, bad response) is remembered before trying again. */
+const FAILURE_MS = 5 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 /** Logos are small; anything larger is not a logo. */
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -79,7 +82,11 @@ export class TokenImageProxy {
   private readonly dir: string;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
-  private readonly misses = new Map<string, { at: number; error: ImageError | null }>();
+  /**
+   * Upstream misses by token, with the URL that missed. Until long.xyz has indexed a new coin the source is a guess
+   * (`<address>.png`), and a miss on the guess must not hold back the real URL (often `.webp`) once it is known.
+   */
+  private readonly misses = new Map<string, { at: number; source: string; error: ImageError | null }>();
   private readonly inflight = new Map<string, Promise<TokenImage | null>>();
 
   constructor(private readonly d: ImageProxyDeps) {
@@ -99,7 +106,7 @@ export class TokenImageProxy {
     if (cached && this.now() - cached.at < FRESH_MS) return cached.image;
 
     const miss = this.misses.get(key);
-    if (miss && this.now() - miss.at < MISS_MS) {
+    if (miss && miss.source === source && this.now() - miss.at < (miss.error ? FAILURE_MS : NO_IMAGE_MS)) {
       if (cached) return cached.image;
       if (miss.error) throw miss.error;
       return null;
@@ -117,7 +124,7 @@ export class TokenImageProxy {
     try {
       const fetched = await this.fetchUpstream(source);
       if (!fetched) {
-        this.misses.set(key, { at: this.now(), error: null });
+        this.misses.set(key, { at: this.now(), source, error: null });
         if (stale) return stale.image;
         return null;
       }
@@ -129,7 +136,7 @@ export class TokenImageProxy {
         err instanceof ImageError
           ? err
           : new ImageError(`long.xyz image fetch failed: ${(err as Error).message}`, 502, "upstream");
-      this.misses.set(key, { at: this.now(), error });
+      this.misses.set(key, { at: this.now(), source, error });
       this.d.log.warn({ token: key, source, err: error.message }, "token image fetch failed");
       if (stale) return stale.image;
       throw error;

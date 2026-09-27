@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { DECISION_DEFAULTS, IMAGE_SOURCES, NAME_SOURCES, PAIR_SOURCES, TICKER_SOURCES } from "../config/decisions.js";
 import type { InstanceRecord, InstanceView } from "../dashboard/types.js";
+import { FEED_PLATFORMS } from "../feed/platforms.js";
 
 export const HEARTBEAT_MS = 1000;
 /** A heartbeat older than this while the pid is alive means the bot hung, or the pid was reused. */
@@ -49,7 +50,7 @@ const CheckSchema = z.object({ name: z.string(), ok: z.boolean(), detail: z.stri
 const feedCount = z.number().int().nonnegative().nullable().default(null);
 const FeedStatsSchema = z.object({ likes: feedCount, replies: feedCount, retweets: feedCount, views: feedCount });
 
-const FeedTweetSchema = z
+export const FeedTweetSchema = z
   .object({
     id: z.string(),
     url: z.string(),
@@ -59,7 +60,10 @@ const FeedTweetSchema = z
     avatarUrl: nullableString,
     verified: z.boolean().default(false),
     mediaUrls: z.array(z.string()).default([]),
+    videoUrls: z.array(z.string()).catch([]),
     kind: z.enum(["original", "reply", "retweet", "quote", "external"]).catch("original"),
+    /** A platform this build does not know is still shown, as "other". */
+    platform: z.enum(FEED_PLATFORMS).catch((ctx) => (ctx.input === undefined ? "x" : "other")),
     originalAuthor: z
       .object({
         handle: z.string(),

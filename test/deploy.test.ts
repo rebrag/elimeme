@@ -15,6 +15,7 @@ import type { DeployRecord, Settings, TweetView } from "../src/dashboard/types.j
 import { LongApiError, type PreparedLaunch } from "../src/long/api.js";
 import type { Clients } from "../src/long/chain.js";
 import type { TweetEvent } from "../src/feed/types.js";
+import { truthPost } from "./helpers/feed.js";
 
 const WALLET = "0xD4A2F1679EAC382f13068d2e0b47D37FFc94B13F" as Address;
 const TOKEN = "0xd3913e4AcEd9a4f73cEdfB479Cefd3DB9af31E18" as Address;
@@ -186,6 +187,7 @@ describe("DeployService", () => {
       images,
       reuse,
       tweets: { get: (id: string) => Promise.resolve(id === tweet.id ? tweet : null) },
+      feed: { post: (id: string) => (id === truthPost.id ? truthPost : undefined) },
       store,
       portfolio,
       chainLaunches,
@@ -271,6 +273,29 @@ describe("DeployService", () => {
     expect(calls[0]?.[2]?.tag).toEqual({ tweetId: tweet.id, handle: "toly", ruleId: "manual", dryRun: true });
     expect(await code(h.service.ideas("1"))).toBe("404 tweet_unavailable");
     expect(await code(h.service.ideas(tweet.id, "GONE"))).toBe("400 unknown_pair");
+  });
+
+  it("deploys a post from another platform through the feed, with the platform as the social link", async () => {
+    const h = harness();
+    const ideas = await h.service.ideas(truthPost.id, "TSLA");
+    expect(ideas.tweetId).toBe(truthPost.id);
+    expect(ideas.prompt.user).toContain(`Tweet by @realdonaldtrump (Donald J. Trump):`);
+    expect(h.coinIdea.mock.calls[0]?.[0]).toMatchObject({ id: truthPost.id, platform: "truth", kind: "external" });
+    const staged = await h.service.stageUpload({ bytes: new Uint8Array([1]), mime: "image/png" });
+    const record = await h.service.start({
+      tweetId: truthPost.id,
+      name: "Steel",
+      ticker: "STEEL",
+      pair: "TSLA",
+      imageId: staged.id,
+    });
+    expect(record).toMatchObject({ platform: "truth", tweetUrl: truthPost.url, handle: "realdonaldtrump" });
+    await vi.waitFor(async () => expect((await h.service.get(record.id))?.status).toBe("confirmed"));
+    expect(h.api.uploadMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ socialLinks: [{ label: "Truth Social", url: truthPost.url }] }),
+    );
+    // A post neither X nor the feed knows is refused with a readable reason.
+    expect(await code(h.service.ideas("not-in-feed"))).toBe("404 tweet_unavailable");
   });
 
   it("stages a picture from a URL and serves it back, refusing what is not an https image", async () => {
@@ -496,6 +521,7 @@ describe("DeployService", () => {
       id: "orphan",
       tweetId: tweet.id,
       tweetUrl: tweet.url,
+      platform: "x",
       handle: "toly",
       name: "Kant",
       ticker: "KANT",

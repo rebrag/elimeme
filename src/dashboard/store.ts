@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Address, Hex } from "viem";
+import { FEED_PLATFORMS } from "../feed/platforms.js";
 import { TWEET_VIEW_VERSION } from "./tweets.js";
 import type {
   AuthorProfile,
@@ -139,6 +140,8 @@ const DeployRecordSchema: z.ZodType<DeployRecord, unknown> = z.object({
   id: z.string(),
   tweetId: z.string(),
   tweetUrl: z.string(),
+  /** Records from before other platforms could be deployed from were all X posts. */
+  platform: z.enum(FEED_PLATFORMS).default("x"),
   handle: z.string(),
   name: z.string(),
   ticker: z.string(),

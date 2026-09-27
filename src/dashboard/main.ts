@@ -30,6 +30,8 @@ import { BotService } from "./bots.js";
 import { ChainLaunchScanner } from "./chain-launches.js";
 import { ClaimService } from "./claims.js";
 import { DeployService } from "./deploy.js";
+import { FeedService } from "./feed.js";
+import { FeedStore } from "./feed-store.js";
 import { TokenImageProxy } from "./images.js";
 import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
@@ -124,6 +126,14 @@ async function main(): Promise<void> {
   const privy = new PrivySession(clients.account, env.CACHE_DIR, log);
   await privy.loadCache();
   const spendLedger = new SpendLedger(spendFile(stateDir), "dashboard", log);
+  // The dashboard's own socket to j7tracker: the Feed panel works whether or not a bot runs.
+  const feed = new FeedService({
+    jwt: env.J7_JWT,
+    url: env.J7_SOCKET_URL,
+    path: process.env["J7_SOCKET_PATH"],
+    store: new FeedStore(stateDir),
+    log: log.child({ mod: "feed" }),
+  });
   const deploy = new DeployService({
     clients,
     api,
@@ -138,6 +148,7 @@ async function main(): Promise<void> {
       () => current.reuseImageTimeoutMs,
     ),
     tweets,
+    feed,
     store,
     portfolio,
     chainLaunches,
@@ -162,6 +173,7 @@ async function main(): Promise<void> {
     images,
     spend,
     tweets,
+    feed,
     deploy,
     settings: {
       stateDir,
@@ -182,6 +194,7 @@ async function main(): Promise<void> {
       { wallet, stateDir: env.STATE_DIR, worktree, webPort, version: formatVersion(version), envLive: env.LIVE },
       `dashboard listening on http://127.0.0.1:${info.port}`,
     );
+    feed.start().catch((err: Error) => log.error({ err: err.message }, "feed could not start"));
   });
   server.on("error", (err: NodeJS.ErrnoException) => {
     if (err.code === "EADDRINUSE") {
@@ -198,7 +211,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     log.info({ signal }, "dashboard shutting down");
     server.close();
-    await Promise.all([store.flush(), spendLedger.flush()]);
+    await Promise.all([store.flush(), spendLedger.flush(), feed.stop()]);
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

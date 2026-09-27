@@ -1,0 +1,110 @@
+{
+  "following_update": {
+    "id": "follow-evt-1",
+    "user": {
+      "handle": "elonmusk",
+      "verified": true,
+      "metrics": { "followers": 220000000 },
+      "profile": { "name": "Elon Musk", "avatar": "https://pbs.twimg.com/profile_images/e.jpg", "badge": null }
+    },
+    "following": {
+      "handle": "sama",
+      "verified": true,
+      "metrics": { "followers": 3000000 },
+      "profile": {
+        "name": "Sam Altman",
+        "avatar": "https://pbs.twimg.com/profile_images/s.jpg",
+        "description": { "text": "AI is cool i guess" },
+        "location": "SF",
+        "url": { "url": "https://openai.com" }
+      }
+    },
+    "isCustomAccount": false,
+    "provider": "p_v0"
+  },
+  "unfollowing_update": {
+    "user": { "handle": "elonmusk", "name": "Elon Musk", "avatar": "https://pbs.twimg.com/profile_images/e.jpg" },
+    "unfollowing": { "handle": "zuck", "profile": { "name": "Mark Zuckerberg" }, "followersCount": 1000 }
+  },
+  "profile_update": {
+    "user": {
+      "handle": "cz_binance",
+      "verified": true,
+      "metrics": { "followers": 10000000 },
+      "profile": {
+        "name": "CZ 🔶 BNB",
+        "description": { "text": "Building. 4." },
+        "location": "Dubai",
+        "avatar": "https://pbs.twimg.com/profile_images/cz-new.jpg",
+        "banner": "https://pbs.twimg.com/profile_banners/cz.jpg",
+        "url": { "url": "https://binance.com" }
+      }
+    },
+    "before": {
+      "profile": {
+        "name": "CZ 🔶 BNB",
+        "description": { "text": "Building." },
+        "location": "Dubai",
+        "avatar": "https://pbs.twimg.com/profile_images/cz-old.jpg",
+        "banner": "https://pbs.twimg.com/profile_banners/cz.jpg",
+        "url": { "url": "https://binance.com" }
+      }
+    }
+  },
+  "profile_update_privated": {
+    "user": { "handle": "shy", "profile": { "name": "Shy" } },
+    "before": { "profile": { "name": "Shy" } },
+    "privated": true
+  },
+  "profile_pinned_update": {
+    "user": { "handle": "nvidia", "profile": { "name": "NVIDIA", "avatar": "https://pbs.twimg.com/n.jpg" } },
+    "pinned": [
+      {
+        "id": "2104100000000000001",
+        "text": "GTC 2026 keynote is live",
+        "media": { "images": ["https://pbs.twimg.com/media/gtc.jpg"], "videos": [] },
+        "tweetUrl": "https://x.com/nvidia/status/2104100000000000001"
+      }
+    ]
+  },
+  "profile_unpinned_update": {
+    "user": { "handle": "nvidia", "profile": { "name": "NVIDIA" } },
+    "unpinned": []
+  },
+  "tweet_deleted_cached": {
+    "id": "2104000000000000009",
+    "deletedTweet": {
+      "id": "2104000000000000009",
+      "type": "TWEET",
+      "author": { "handle": "FirstSquawk", "profile": { "name": "First Squawk", "avatar": "https://pbs.twimg.com/fs.jpg" } },
+      "body": { "text": "BREAKING: something that was not true" },
+      "media": { "images": ["https://pbs.twimg.com/media/oops.jpg"], "videos": [], "thumbnails": [] }
+    }
+  },
+  "tweet_deleted_live": {
+    "id": "2104000000000000010",
+    "tweet": {
+      "id": "2104000000000000010",
+      "author": { "handle": "AZ_Intel_", "name": "AZ Intel", "avatar": "https://pbs.twimg.com/az.jpg", "verified": true },
+      "text": "deleted scoop",
+      "media": { "images": [], "videos": [] },
+      "tweetUrl": "https://twitter.com/AZ_Intel_/status/2104000000000000010"
+    }
+  },
+  "tweet_deleted_minimal": { "id": "2104000000000000011" },
+  "external_video_instagram": {
+    "type": "INSTAGRAM_VIDEO_UPDATE",
+    "videoUrl": "https://scontent.cdninstagram.com/v/reel.mp4"
+  },
+  "external_video_truth": {
+    "type": "TRUTHSOCIAL_VIDEO_UPDATE",
+    "videoUrl": "https://static.truthsocial.com/media/rally.mp4"
+  },
+  "external_image_youtube": {
+    "type": "YOUTUBE_IMAGE_UPDATE",
+    "id": "dQw4w9WgXcQ",
+    "imageUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg"
+  },
+  "external_deletion_youtube": { "type": "YOUTUBE_DELETION", "id": "dQw4w9WgXcQ" },
+  "external_card_update": { "type": "CARD_UPDATE", "id": "2104000000000000012", "card": { "title": "x" } }
+}

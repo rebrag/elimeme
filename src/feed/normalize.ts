@@ -1,7 +1,8 @@
+import { platformOfUrl, type FeedPlatform } from "./platforms.js";
 import type { ParentTweet, TweetAuthor, TweetEvent, TweetKind, TweetStats } from "./types.js";
 
 /**
- * Normalizes j7tracker socket payloads (event "tweet" and the "initialTweets" backlog).
+ * Normalizes j7tracker socket payloads (events "tweet" and "external_message", and the "initialTweets" backlog).
  *
  * Confirmed schema (captured Sept 2026):
  *   { id, createdAt (ms number, or ISO string for external items), type: "TWEET"|"REPLY"|"EXTERNAL"|...,
@@ -11,29 +12,35 @@ import type { ParentTweet, TweetAuthor, TweetEvent, TweetKind, TweetStats } from
  *     media: { images: string[], videos: [...] }, originalMedia, metrics: { likes, quotes, replies, retweets, views },
  *     tweetUrl, provider, label?, category? }
  *
+ * Posts from the other platforms come on the same events as `type: "EXTERNAL"` (or "external_message") with
+ * `source: "external"`, one of the flags `isTruthSocial | isInstagram | isTikTok | isYouTube | isBinanceSquare |
+ * isTelegram`, a `platform` string, the post's link in `truthSocialUrl | instagramUrl | tiktokUrl | youtubeUrl |
+ * binanceSquareUrl | telegramUrl` (`tweetUrl` usually repeats it), and `media { images, videos: [{ url, poster }],
+ * thumbnails }` where the pictures may be strings or `{ url }` objects.
+ *
  * A generic fallback handles flat/twitter-api shaped objects so fixtures from other sources still parse.
  */
 
-type Rec = Record<string, unknown>;
+export type Rec = Record<string, unknown>;
 
-function isRec(v: unknown): v is Rec {
+export function isRec(v: unknown): v is Rec {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function str(v: unknown): string | undefined {
+export function str(v: unknown): string | undefined {
   if (typeof v === "string" && v.trim().length > 0) return v;
   if (typeof v === "number" || typeof v === "bigint") return String(v);
   return undefined;
 }
 
-function pick(obj: Rec, keys: string[]): unknown {
+export function pick(obj: Rec, keys: string[]): unknown {
   for (const k of keys) {
     if (k in obj && obj[k] !== undefined && obj[k] !== null) return obj[k];
   }
   return undefined;
 }
 
-function pickStr(obj: Rec, keys: string[]): string | undefined {
+export function pickStr(obj: Rec, keys: string[]): string | undefined {
   return str(pick(obj, keys));
 }
 
@@ -43,44 +50,141 @@ function toDate(v: unknown, fallback: Date): Date {
   return fallback;
 }
 
-function isImageUrl(u: string): boolean {
+export function isImageUrl(u: string): boolean {
   return /^https?:\/\//.test(u) && !/\.(mp4|m3u8|webm)(\?|$)/i.test(u);
 }
 
-/** j7tracker shape: media: { images: string[] } plus optional originalMedia for retweets. */
-function j7Media(obj: Rec): string[] {
+/** A media entry is a URL string or an object naming one. */
+function mediaUrl(entry: unknown, keys: string[]): string | undefined {
+  if (typeof entry === "string") return entry;
+  return isRec(entry) ? pickStr(entry, keys) : undefined;
+}
+
+/**
+ * j7tracker shape: media: { images, thumbnails, videos: [{ url, poster }] } plus optional originalMedia for
+ * retweets. Pictures are the images, the thumbnails and the videos' posters, each once.
+ */
+export function j7Media(obj: Rec): string[] {
   const out: string[] = [];
   for (const key of ["media", "originalMedia"]) {
     const m = obj[key];
     if (!isRec(m)) continue;
-    const images = m["images"];
-    if (!Array.isArray(images)) continue;
-    for (const img of images) {
-      if (typeof img === "string" && isImageUrl(img)) out.push(img);
-      else if (isRec(img)) {
-        const u = pickStr(img, ["url", "media_url_https", "src"]);
+    for (const list of ["images", "thumbnails"]) {
+      const entries = m[list];
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        const u = mediaUrl(entry, ["url", "media_url_https", "src"]);
         if (u && isImageUrl(u)) out.push(u);
+      }
+    }
+    const videos = m["videos"];
+    if (Array.isArray(videos)) {
+      for (const video of videos) {
+        const poster = isRec(video) ? pickStr(video, ["poster", "thumbnail", "preview_image_url"]) : undefined;
+        if (poster && isImageUrl(poster)) out.push(poster);
       }
     }
   }
   return [...new Set(out)];
 }
 
+/** The videos themselves, for the play badge and the preview. */
+export function j7Videos(obj: Rec): string[] {
+  const out: string[] = [];
+  for (const key of ["media", "originalMedia"]) {
+    const m = obj[key];
+    if (!isRec(m)) continue;
+    const videos = m["videos"];
+    if (!Array.isArray(videos)) continue;
+    for (const video of videos) {
+      const u = mediaUrl(video, ["url", "videoUrl", "src"]);
+      if (u && /^https?:\/\//.test(u)) out.push(u);
+    }
+  }
+  return [...new Set(out)];
+}
+
+const PLATFORM_FLAGS: [string, FeedPlatform][] = [
+  ["isTruthSocial", "truth"],
+  ["isInstagram", "instagram"],
+  ["isTikTok", "tiktok"],
+  ["isYouTube", "youtube"],
+  ["isBinanceSquare", "bsq"],
+  ["isTelegram", "telegram"],
+];
+
+const PLATFORM_URL_KEYS: [string, FeedPlatform][] = [
+  ["truthSocialUrl", "truth"],
+  ["instagramUrl", "instagram"],
+  ["tiktokUrl", "tiktok"],
+  ["youtubeUrl", "youtube"],
+  ["binanceSquareUrl", "bsq"],
+  ["telegramUrl", "telegram"],
+];
+
+/** j7tracker's `platform` strings, as its own test items spell them. */
+const PLATFORM_WORDS: Record<string, FeedPlatform> = {
+  x: "x",
+  twitter: "x",
+  "x (twitter)": "x",
+  truth: "truth",
+  truthsocial: "truth",
+  "truth social": "truth",
+  instagram: "instagram",
+  ig: "instagram",
+  tiktok: "tiktok",
+  youtube: "youtube",
+  "binance square": "bsq",
+  bsq: "bsq",
+  telegram: "telegram",
+};
+
+function isExternal(obj: Rec): boolean {
+  const type = str(obj["type"])?.toUpperCase();
+  return type === "EXTERNAL" || type === "EXTERNAL_MESSAGE" || str(obj["source"])?.toLowerCase() === "external";
+}
+
+/**
+ * Which platform a payload is from: its own flag, then its `platform` word, then the host of the link it names;
+ * an external item nobody recognizes is "other", anything else is X.
+ */
+function platformOf(obj: Rec): FeedPlatform {
+  for (const [flag, platform] of PLATFORM_FLAGS) if (obj[flag] === true) return platform;
+  const word = str(obj["platform"])?.trim().toLowerCase();
+  if (word && PLATFORM_WORDS[word]) return PLATFORM_WORDS[word];
+  for (const [key, platform] of PLATFORM_URL_KEYS) if (str(obj[key])) return platform;
+  const linked = pickStr(obj, ["tweetUrl", "url"]);
+  const fromUrl = linked ? platformOfUrl(linked) : undefined;
+  if (fromUrl && (fromUrl !== "x" || !isExternal(obj))) return fromUrl;
+  return isExternal(obj) ? "other" : "x";
+}
+
+/** The post's own link: the platform's field, then `tweetUrl`, then X's form. */
+function postUrl(obj: Rec, platform: FeedPlatform, handle: string, id: string): string {
+  for (const [key, p] of PLATFORM_URL_KEYS) {
+    if (p === platform) {
+      const u = str(obj[key]);
+      if (u) return u;
+    }
+  }
+  return pickStr(obj, ["tweetUrl", "url"]) ?? `https://x.com/${handle}/status/${id}`;
+}
+
 const AVATAR_KEYS = ["avatar", "profile_image_url_https", "profile_image_url", "avatarUrl"];
 
-function avatarOf(author: Rec | undefined): string | undefined {
+export function avatarOf(author: Rec | undefined): string | undefined {
   const url = author ? pickStr(author, AVATAR_KEYS) : undefined;
   return url && isImageUrl(url) ? url : undefined;
 }
 
 /** The blue check as the payload states it; undefined when it says nothing either way. */
-function verifiedOf(obj: Rec | undefined): boolean | undefined {
+export function verifiedOf(obj: Rec | undefined): boolean | undefined {
   const v = obj?.["verified"];
   return typeof v === "boolean" ? v : undefined;
 }
 
 /** A whole, non-negative count; undefined for anything else. */
-function countOf(v: unknown): number | undefined {
+export function countOf(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined;
 }
 
@@ -170,11 +274,12 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
   const text = str(obj["text"]) ?? "";
   if (!handle || !id) return undefined;
   const cleanHandle = handle.replace(/^@/, "").toLowerCase();
-  const kind = j7Kind(obj);
-  const url = pickStr(obj, ["tweetUrl", "url"]) ?? `https://x.com/${cleanHandle}/status/${id}`;
+  const platform = platformOf(obj);
+  // A post from another platform is "external" whatever its own flags say: no rule may fire on it.
+  const kind: TweetKind = platform === "x" ? j7Kind(obj) : "external";
   return {
     id,
-    url,
+    url: postUrl(obj, platform, cleanHandle, id),
     authorHandle: cleanHandle,
     authorName: pickStr(author, ["name"]) ?? handle,
     avatarUrl: avatarOf(author),
@@ -184,7 +289,9 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     joinedAt: joinedAtOf(author),
     text,
     mediaUrls: j7Media(obj),
+    videoUrls: j7Videos(obj),
     kind,
+    platform,
     parent: j7Parent(obj, kind),
     originalAuthor: kind === "retweet" ? j7OriginalAuthor(obj) : undefined,
     createdAt: toDate(obj["createdAt"], receivedAt),
@@ -284,7 +391,9 @@ function normalizeGeneric(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     verified: verifiedOf(userRec),
     text,
     mediaUrls: collectMediaGeneric(obj),
+    videoUrls: [],
     kind: inferKindGeneric(obj, text),
+    platform: "x",
     createdAt: toDate(pick(obj, ["created_at", "createdAt", "tweetTime", "timestamp", "time"]), receivedAt),
     receivedAt,
     raw: obj,
