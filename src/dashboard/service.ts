@@ -13,7 +13,7 @@ import { gasWeiOf, numeraireUsd, sumBig, summarize, unitsToNumber, usdFromScaled
 import type { EthUsdSource } from "./prices.js";
 import type { ChainLaunch, DashboardStore } from "./store.js";
 import type { FeesView, HoldingsView, MarketView, NumeraireHolding, Portfolio, TokenView, TweetView } from "./types.js";
-import type { ParentFetcher } from "../feed/parent.js";
+import type { TweetService } from "./tweets.js";
 
 export interface PortfolioDeps {
   publicClient: PublicClient;
@@ -23,8 +23,8 @@ export interface PortfolioDeps {
   store: DashboardStore;
   prices: EthUsdSource;
   pairs: Pair[];
-  /** Looks up trigger tweets (text, author, pictures); the bot's syndication fetcher in production. */
-  tweets: ParentFetcher;
+  /** Trigger tweets (text, author, pictures, counts), from the store or X. */
+  tweets: Pick<TweetService, "get">;
   /** Every launch this wallet sent, read off the chain; the `ChainLaunchScanner` in production. */
   chainLaunches: ChainLaunchSource;
   /** API credits on record; the `SpendReader` over the ledger in production. */
@@ -88,8 +88,6 @@ export function refreshIntervalMs(launchedAt: string, now: number): number {
   if (age < 3 * 24 * 60 * 60_000) return 5 * 60_000;
   return 30 * 60_000;
 }
-/** A tweet X would not serve (deleted, protected, outage) is retried this often. */
-const TWEET_RETRY_MS = 10 * 60_000;
 const CONCURRENCY = 4;
 
 function message(err: unknown): string {
@@ -219,7 +217,6 @@ export class PortfolioService {
   private inflight: Promise<Portfolio> | undefined;
   private stateCache: { mtimeMs: number; launches: LaunchRecord[] } | undefined;
   /** Tweet ids X refused, with the time of the last attempt. */
-  private readonly tweetMisses = new Map<string, number>();
 
   constructor(private readonly d: PortfolioDeps) {}
 
@@ -449,30 +446,10 @@ export class PortfolioService {
     return n;
   }
 
-  /** The trigger tweet, from the store or X (then stored for good); null when X will not serve it. */
-  private async tweet(launch: Pick<LaunchRecord, "tweetUrl" | "tweetId">): Promise<TweetView | null> {
+  /** The trigger tweet; null when X will not serve it. */
+  private tweet(launch: Pick<LaunchRecord, "tweetUrl" | "tweetId">): Promise<TweetView | null> {
     const id = tweetIdFromLaunch(launch);
-    if (!id) return null;
-    const cached = this.d.store.getTweet(id);
-    if (cached) return cached;
-    const lastMiss = this.tweetMisses.get(id);
-    if (lastMiss !== undefined && Date.now() - lastMiss < TWEET_RETRY_MS) return null;
-    const tweet = await this.d.tweets.fetch(id);
-    if (!tweet) {
-      this.tweetMisses.set(id, Date.now());
-      return null;
-    }
-    this.tweetMisses.delete(id);
-    return this.d.store.putTweet({
-      id: tweet.id,
-      url: tweet.url,
-      text: tweet.text,
-      authorName: tweet.authorName,
-      authorHandle: tweet.authorHandle,
-      avatarUrl: tweet.avatarUrl ?? null,
-      createdAt: tweet.createdAt ?? null,
-      mediaUrls: tweet.mediaUrls,
-    });
+    return id ? this.d.tweets.get(id) : Promise.resolve(null);
   }
 
   /** Gas paid for a transaction, from the store or the chain (then stored for good). */

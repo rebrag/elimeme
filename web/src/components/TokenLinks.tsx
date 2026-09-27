@@ -14,6 +14,11 @@ interface Props {
   decisions: TokenView["launch"]["decisions"];
 }
 
+/** The id in a status link, so a card whose tweet is not on record yet can still ask for it. */
+function tweetIdOf(url: string): string | null {
+  return /\/status\/(\d+)/.exec(url)?.[1] ?? null;
+}
+
 /**
  * Outbound links for a token: the tweet that triggered it (with a hover preview), its long.xyz page, the launch
  * transaction, and where its picture came from (linking the gmgn.ai coin a reused logo was copied from).
@@ -23,7 +28,15 @@ export function TokenLinks({ links, tweet, image, decisions }: Props) {
   return (
     <div className="token-links" role="group" aria-label="Links">
       {tweetUrl && (
-        <TweetTooltip tweet={tweet} url={tweetUrl} postedAt={tweet?.createdAt}>
+        <TweetTooltip
+          tweet={tweet}
+          url={tweetUrl}
+          postedAt={tweet?.createdAt}
+          kind={tweet?.kind}
+          parent={tweet?.parent}
+          stats={tweet?.stats}
+          detailId={tweet?.id ?? tweetIdOf(tweetUrl)}
+        >
           {(hover) => (
             <a className="chip chip--link" href={tweetUrl} target="_blank" rel="noopener noreferrer" {...hover}>
               <XIcon /> Tweet

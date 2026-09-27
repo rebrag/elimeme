@@ -1,0 +1,82 @@
+{
+  "__typename": "Tweet",
+  "conversation_control": {
+    "policy": "Community"
+  },
+  "favorite_count": 24,
+  "lang": "en",
+  "created_at": "2026-09-26T23:25:48.000Z",
+  "display_text_range": [
+    0,
+    20
+  ],
+  "entities": {},
+  "id_str": "2103989443711598610",
+  "text": "They Kant explain it",
+  "user": {
+    "id_str": "2327407569",
+    "name": "toly 🇺🇸",
+    "screen_name": "toly",
+    "is_blue_verified": true,
+    "profile_image_shape": "Circle",
+    "verified": false,
+    "profile_image_url_https": "https://pbs.twimg.com/profile_images/2075257710715781123/74AtQPd6_normal.jpg",
+    "highlighted_label": {
+      "badge": {
+        "url": "https://pbs.twimg.com/profile_images/1468225297703223311/QRZZdxtn_bigger.jpg"
+      },
+      "description": "Solana Labs",
+      "url": {
+        "url": "https://twitter.com/solanalabs",
+        "url_type": "DeepLink"
+      },
+      "user_label_display_type": "Badge",
+      "user_label_type": "BusinessLabel"
+    }
+  },
+  "edit_control": {
+    "edit_tweet_ids": [
+      "2103989443711598610"
+    ],
+    "editable_until_msecs": "1790468748000",
+    "edits_remaining": "5",
+    "is_edit_eligible": true
+  },
+  "conversation_count": 2,
+  "news_action_type": "conversation",
+  "quoted_tweet": {
+    "favorite_count": 390,
+    "lang": "en",
+    "reply_count": 84,
+    "retweet_count": 25,
+    "created_at": "2026-09-26T02:48:12.000Z",
+    "display_text_range": [
+      0,
+      69
+    ],
+    "entities": {},
+    "id_str": "2103677990769230004",
+    "text": "Can someone explain how an LLM can be mistreated or oppressed please.",
+    "user": {
+      "id_str": "1149823779431997442",
+      "name": "Tib3rius",
+      "screen_name": "0xTib3rius",
+      "is_blue_verified": true,
+      "profile_image_shape": "Circle",
+      "verified": false,
+      "profile_image_url_https": "https://pbs.twimg.com/profile_images/2056076060127592448/rK26Qg-K_normal.jpg"
+    },
+    "edit_control": {
+      "edit_tweet_ids": [
+        "2103677990769230004"
+      ],
+      "editable_until_msecs": "1790394492000",
+      "edits_remaining": "5",
+      "is_edit_eligible": true
+    },
+    "isEdited": false,
+    "isStaleEdit": false
+  },
+  "isEdited": false,
+  "isStaleEdit": false
+}

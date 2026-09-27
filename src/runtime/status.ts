@@ -152,16 +152,23 @@ export class BotStatus {
       authorName: tweet.authorName,
       authorHandle: tweet.authorHandle,
       avatarUrl: tweet.avatarUrl ?? null,
+      verified: tweet.verified ?? false,
       mediaUrls: tweet.mediaUrls.slice(0, 4),
       kind: tweet.kind,
+      label: tweet.label ?? null,
       createdAt: tweet.createdAt.toISOString(),
       receivedAt: tweet.receivedAt.toISOString(),
       parent: tweet.parent
         ? {
+            id: tweet.parent.id,
             url: tweet.parent.url,
             authorHandle: tweet.parent.authorHandle,
             authorName: tweet.parent.authorName,
+            avatarUrl: tweet.parent.avatarUrl ?? null,
+            verified: tweet.parent.verified ?? false,
+            createdAt: tweet.parent.createdAt ?? null,
             text: clip(tweet.parent.text),
+            mediaUrls: tweet.parent.mediaUrls.slice(0, 4),
           }
         : null,
       rule: null,
@@ -220,7 +227,7 @@ export class BotStatus {
       recentTweets: this.recentTweets.map((t) => ({
         ...t,
         mediaUrls: [...t.mediaUrls],
-        parent: t.parent ? { ...t.parent } : null,
+        parent: t.parent ? { ...t.parent, mediaUrls: [...t.parent.mediaUrls] } : null,
       })),
       checks: this.checks.map((c) => ({ ...c })),
       lastError: this.lastError ? { ...this.lastError } : null,

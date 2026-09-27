@@ -2,7 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Address, Hex } from "viem";
-import type { ClaimRecord, SwapRecord, TweetView } from "./types.js";
+import { TWEET_VIEW_VERSION } from "./tweets.js";
+import type { BorrowedLogo, ClaimRecord, DeployRecord, NestedTweetView, SwapRecord, TweetView } from "./types.js";
 
 /**
  * The dashboard's own persistence, kept apart from the bot's state.json (which the bot process owns and rewrites).
@@ -68,16 +69,80 @@ const SwapRecordSchema: z.ZodType<SwapRecord, unknown> = z.object({
   error: z.string().nullable(),
 });
 
-const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
+const count = z.number().int().nonnegative().nullable();
+const TweetStatsSchema = z.object({ likes: count, replies: count, retweets: count });
+
+const NestedTweetSchema: z.ZodType<NestedTweetView, unknown> = z.object({
   id: z.string(),
   url: z.string(),
   text: z.string(),
   authorName: z.string(),
   authorHandle: z.string(),
   avatarUrl: z.string().nullable().default(null),
+  verified: z.boolean().default(false),
+  mediaUrls: z.array(z.string()).default([]),
   createdAt: z.string().nullable().default(null),
+  stats: TweetStatsSchema.nullable().default(null),
+});
+
+/** Records written before version 2 default the fields they lack; `TweetService` fetches them once more. */
+const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
+  version: z.number().int().default(1),
+  id: z.string(),
+  url: z.string(),
+  text: z.string(),
+  authorName: z.string(),
+  authorHandle: z.string(),
+  avatarUrl: z.string().nullable().default(null),
+  verified: z.boolean().default(false),
   mediaUrls: z.array(z.string()),
+  kind: z.enum(["original", "reply", "quote"]).default("original"),
+  createdAt: z.string().nullable().default(null),
+  stats: TweetStatsSchema.nullable().default(null),
+  replyTo: z.object({ handle: z.string(), id: z.string() }).nullable().default(null),
+  parent: NestedTweetSchema.nullable().default(null),
   fetchedAt: z.string(),
+});
+
+const BorrowedLogoSchema: z.ZodType<BorrowedLogo, unknown> = z.object({
+  chain: z.string(),
+  address: z.string().nullable(),
+  name: z.string(),
+  symbol: z.string(),
+  tier: z.enum(["name", "ticker"]),
+  ticker: z.string().nullable(),
+  athMarketCapUsd: z.number(),
+  holders: z.number(),
+  logoUrl: z.string(),
+});
+
+const DeployRecordSchema: z.ZodType<DeployRecord, unknown> = z.object({
+  id: z.string(),
+  tweetId: z.string(),
+  tweetUrl: z.string(),
+  handle: z.string(),
+  name: z.string(),
+  ticker: z.string(),
+  pairSymbol: z.string(),
+  numeraire: address,
+  image: z.object({
+    id: z.string(),
+    source: z.enum(["tweet", "parent", "avatar", "upload", "url", "generated", "found"]),
+    borrowed: BorrowedLogoSchema.nullable(),
+  }),
+  website: z.string().nullable(),
+  description: z.string(),
+  dryRun: z.boolean(),
+  status: z.enum(["pending", "confirmed", "failed"]),
+  step: z.enum(["queued", "upload-image", "upload-metadata", "prepare", "broadcast", "confirmed", "done"]),
+  startedAt: z.string(),
+  finishedAt: z.string().nullable(),
+  imageCid: z.string().nullable(),
+  metadataCid: z.string().nullable(),
+  txHash: hex.nullable(),
+  tokenAddress: address.nullable(),
+  gasWei: uint.nullable(),
+  error: z.string().nullable(),
 });
 
 const ChainLaunchSchema = z.object({
@@ -114,12 +179,15 @@ const DashboardStateSchema = z
     /** Trigger tweets by id; posts do not change, so they are fetched once. */
     tweets: z.record(z.string(), TweetSchema).default({}),
     chainLaunches: ChainLaunchLogSchema.nullable().default(null),
+    /** Coins launched by hand from the dashboard, oldest first. */
+    deploys: z.array(DeployRecordSchema).default([]),
   })
   .loose();
 type DashboardState = z.infer<typeof DashboardStateSchema>;
 
 const MAX_CLAIMS = 500;
 const MAX_SWAPS = 500;
+const MAX_DEPLOYS = 200;
 
 export class DashboardStore {
   private state: DashboardState = {
@@ -130,6 +198,7 @@ export class DashboardStore {
     ethUsd: null,
     tweets: {},
     chainLaunches: null,
+    deploys: [],
   };
   private writing: Promise<void> = Promise.resolve();
 
@@ -237,12 +306,36 @@ export class DashboardStore {
     return this.state.swaps.reduce((sum, s) => sum + (s.gasWei ? BigInt(s.gasWei) : 0n), 0n);
   }
 
+  /** Newest first. */
+  get deploys(): DeployRecord[] {
+    return [...this.state.deploys].reverse();
+  }
+
+  findDeploy(id: string): DeployRecord | undefined {
+    return this.state.deploys.find((d) => d.id === id);
+  }
+
+  pendingDeployFor(ticker: string): DeployRecord | undefined {
+    return this.state.deploys.find((d) => d.status === "pending" && d.ticker === ticker);
+  }
+
+  upsertDeploy(record: DeployRecord): DeployRecord {
+    const i = this.state.deploys.findIndex((d) => d.id === record.id);
+    if (i >= 0) this.state.deploys[i] = record;
+    else this.state.deploys.push(record);
+    if (this.state.deploys.length > MAX_DEPLOYS) {
+      this.state.deploys.splice(0, this.state.deploys.length - MAX_DEPLOYS);
+    }
+    this.scheduleWrite();
+    return record;
+  }
+
   getTweet(id: string): TweetView | undefined {
     return this.state.tweets[id];
   }
 
-  putTweet(tweet: Omit<TweetView, "fetchedAt">): TweetView {
-    const record = { ...tweet, fetchedAt: new Date().toISOString() };
+  putTweet(tweet: Omit<TweetView, "fetchedAt" | "version">): TweetView {
+    const record = { ...tweet, version: TWEET_VIEW_VERSION, fetchedAt: new Date().toISOString() };
     this.state.tweets[tweet.id] = record;
     this.scheduleWrite();
     return record;

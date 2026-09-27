@@ -54,13 +54,16 @@ const KeywordRule = BaseRule.extend({
   handles: z.array(HandleSchema).optional(),
 });
 
+/** The token description when a rule (or a manual deploy) gives none; `{handle}` and `{tweetUrl}` are filled in. */
+export const DEFAULT_DESCRIPTION = "Launched the moment @{handle} tweeted. {tweetUrl}";
+
 const DefaultsSchema = z.object({
   cooldownMinutes: z.number().positive().default(RULE_DEFAULTS.cooldownMinutes),
   ruleCooldownMinutes: z.number().nonnegative().default(RULE_DEFAULTS.ruleCooldownMinutes),
   includeReplies: z.boolean().default(false),
   includeRetweets: z.boolean().default(false),
   includeQuotes: z.boolean().default(false),
-  description: z.string().default("Launched the moment @{handle} tweeted. {tweetUrl}"),
+  description: z.string().default(DEFAULT_DESCRIPTION),
   maxPerHour: z.number().int().positive().optional(),
   maxPerDay: z.number().int().positive().optional(),
 });

@@ -247,6 +247,70 @@ export function HistoryIcon(props: IconProps) {
   );
 }
 
+/** X's blue check: a filled badge with a tick. */
+export function VerifiedIcon(props: IconProps) {
+  return (
+    <svg {...base} fill="currentColor" stroke="none" {...props}>
+      <path d="M22.5 12.5c0-1.6-1-3-2.4-3.6.4-1.5 0-3.1-1.1-4.2s-2.7-1.5-4.2-1.1C14.2 2.2 12.8 1.2 11.2 1.2S8.3 2.2 7.6 3.6c-1.5-.4-3.1 0-4.2 1.1S1.9 7.4 2.3 8.9C.9 9.5-.1 10.9-.1 12.5s1 3 2.4 3.6c-.4 1.5 0 3.1 1.1 4.2s2.7 1.5 4.2 1.1c.7 1.4 2.1 2.4 3.7 2.4s3-1 3.6-2.4c1.5.4 3.1 0 4.2-1.1s1.5-2.7 1.1-4.2c1.4-.6 2.3-2 2.3-3.6zm-12.6 4.3-3.9-3.9 1.5-1.5 2.4 2.4 5.6-5.6 1.5 1.5-7.1 7.1z" />
+    </svg>
+  );
+}
+
+export function HeartIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z" />
+    </svg>
+  );
+}
+
+export function ReplyIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M21 12a8 8 0 0 1-8 8H8l-5 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z" />
+    </svg>
+  );
+}
+
+export function RepostIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M17 2l4 4-4 4" />
+      <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+      <path d="M7 22l-4-4 4-4" />
+      <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+    </svg>
+  );
+}
+
+export function UploadIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 16V4" />
+      <path d="M7 9l5-5 5 5" />
+      <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+    </svg>
+  );
+}
+
+export function LinkIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+      <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+    </svg>
+  );
+}
+
+export function SparkleIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+      <path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z" />
+    </svg>
+  );
+}
+
 export function SearchIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

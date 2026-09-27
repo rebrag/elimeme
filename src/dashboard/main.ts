@@ -9,8 +9,11 @@
  */
 import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
+import { Brain } from "../brain/claude.js";
+import { ImageService } from "../brain/images.js";
+import { GmgnLogoFinder } from "../brain/reuse.js";
 import { loadEnv } from "../config/env.js";
-import { seedsFromEnv } from "../config/settings.js";
+import { readSettings, seedsFromEnv } from "../config/settings.js";
 import { formatVersion, resolveVersion } from "../config/version.js";
 import { loopbackOrigins } from "../config/ports.js";
 import { loadPairs } from "../config/pairs.js";
@@ -18,19 +21,23 @@ import { ensureRulesFile, resolveRulesFile } from "../config/rules-file.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
+import { LaunchFactory } from "../long/factory.js";
 import { logPacerHolds } from "../long/pacer.js";
+import { PrivySession } from "../long/privy.js";
 import { createClients } from "../long/chain.js";
 import { BotService } from "./bots.js";
 import { ChainLaunchScanner } from "./chain-launches.js";
 import { ClaimService } from "./claims.js";
+import { DeployService } from "./deploy.js";
 import { TokenImageProxy } from "./images.js";
 import { EthUsdSource } from "./prices.js";
 import { createDashboardApp } from "./server.js";
 import { PortfolioService } from "./service.js";
 import { SpendReader } from "./spend.js";
 import { DashboardStore } from "./store.js";
-import { spendFile } from "../store/spend.js";
+import { SpendLedger, spendFile } from "../store/spend.js";
 import { SwapService } from "./swaps.js";
+import { TweetService } from "./tweets.js";
 import { TxQueue } from "./txqueue.js";
 
 async function main(): Promise<void> {
@@ -56,6 +63,7 @@ async function main(): Promise<void> {
     log: log.child({ mod: "chain-launches" }),
   });
   const spend = new SpendReader(spendFile(resolve(env.STATE_DIR)));
+  const tweets = new TweetService({ store, fetcher: new SyndicationParentFetcher(log), log });
   const portfolio = new PortfolioService({
     publicClient: clients.publicClient,
     wallet,
@@ -64,7 +72,7 @@ async function main(): Promise<void> {
     store,
     prices,
     pairs,
-    tweets: new SyndicationParentFetcher(log),
+    tweets,
     chainLaunches,
     spend,
     log,
@@ -103,6 +111,46 @@ async function main(): Promise<void> {
     log: log.child({ mod: "bots" }),
   });
   const images = new TokenImageProxy({ cacheDir: resolve(env.CACHE_DIR), log: log.child({ mod: "images" }) });
+
+  // Manual deploys need what the bot has: the long.xyz session, the factory, the namer, the image model, gmgn.
+  // The models and timeouts follow settings.json, re-read before each paid call.
+  const seeds = seedsFromEnv(env);
+  const stateDir = resolve(env.STATE_DIR);
+  let current = (await readSettings(stateDir, seeds)).settings;
+  const settings = async () => (current = (await readSettings(stateDir, seeds)).settings);
+  const privy = new PrivySession(clients.account, env.CACHE_DIR, log);
+  await privy.loadCache();
+  const spendLedger = new SpendLedger(spendFile(stateDir), "dashboard", log);
+  const deploy = new DeployService({
+    clients,
+    api,
+    privy,
+    factory: new LaunchFactory(clients.publicClient),
+    brain: new Brain(env.ANTHROPIC_API_KEY, () => current.claudeModel, spendLedger),
+    images: new ImageService(env.CACHE_DIR, log, env.OPENAI_API_KEY, () => current.imageModel, fetch, spendLedger),
+    reuse: new GmgnLogoFinder(
+      env.CACHE_DIR,
+      log,
+      () => current.reuseMinAthMcap,
+      () => current.reuseImageTimeoutMs,
+    ),
+    tweets,
+    store,
+    portfolio,
+    chainLaunches,
+    spend: spendLedger,
+    pairs,
+    cacheDir: resolve(env.CACHE_DIR),
+    envLive: env.LIVE,
+    queue,
+    settings,
+    liveBots: async () =>
+      (await bots.overview()).instances
+        .filter((i) => i.wallet.toLowerCase() === wallet.toLowerCase() && i.effectiveMode === "live" && !i.stale)
+        .map((i) => ({ pid: i.pid, inFlight: i.inFlight })),
+    log: log.child({ mod: "deploy" }),
+  });
+
   const app = createDashboardApp({
     portfolio,
     claims,
@@ -110,9 +158,11 @@ async function main(): Promise<void> {
     bots,
     images,
     spend,
+    tweets,
+    deploy,
     settings: {
-      stateDir: resolve(env.STATE_DIR),
-      seeds: seedsFromEnv(env),
+      stateDir,
+      seeds,
       envLive: env.LIVE,
       canGenerate: env.OPENAI_API_KEY !== undefined,
     },
@@ -145,7 +195,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     log.info({ signal }, "dashboard shutting down");
     server.close();
-    await store.flush();
+    await Promise.all([store.flush(), spendLedger.flush()]);
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

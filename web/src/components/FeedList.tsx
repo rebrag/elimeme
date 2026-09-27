@@ -1,6 +1,6 @@
 import type { FeedOutcome, FeedTweet } from "../../../src/dashboard/types.js";
 import { formatDate, formatDuration, timeAgo } from "../lib/format.js";
-import { ImageIcon } from "./Icons.js";
+import { ImageIcon, LaunchIcon } from "./Icons.js";
 import { KIND_COPY, TweetAvatar } from "./TweetPreview.js";
 import { TweetTooltip } from "./TweetTooltip.js";
 
@@ -19,17 +19,19 @@ interface Props {
   tweets: FeedTweet[];
   /** The ticking clock for the ages. */
   now: number;
+  /** Opens the manual deploy form for a tweet. */
+  onDeploy: (tweet: FeedTweet) => void;
 }
 
 /** The tweets the bot picked up from the feed, newest first, each with a hover preview and what became of it. */
-export function FeedList({ tweets, now }: Props) {
+export function FeedList({ tweets, now, onDeploy }: Props) {
   if (tweets.length === 0) {
     return <p className="feed__empty muted">No tweets yet. Posts appear here as the feed delivers them.</p>;
   }
   return (
     <ol className="feed" aria-label="Recent tweets from the feed">
       {tweets.map((t) => (
-        <FeedRow key={t.id} tweet={t} now={now} />
+        <FeedRow key={t.id} tweet={t} now={now} onDeploy={onDeploy} />
       ))}
     </ol>
   );
@@ -56,7 +58,7 @@ function Verdict({ tweet: t }: { tweet: FeedTweet }) {
   );
 }
 
-function FeedRow({ tweet: t, now }: { tweet: FeedTweet; now: number }) {
+function FeedRow({ tweet: t, now, onDeploy }: { tweet: FeedTweet; now: number; onDeploy: (tweet: FeedTweet) => void }) {
   const outcome = OUTCOME_COPY[t.outcome];
   return (
     <li className={`feed__row feed__row--${t.outcome}`}>
@@ -66,6 +68,8 @@ function FeedRow({ tweet: t, now }: { tweet: FeedTweet; now: number }) {
         postedAt={t.createdAt}
         kind={t.kind}
         parent={t.parent}
+        label={t.label}
+        detailId={t.kind === "external" ? null : t.id}
         extra={<Verdict tweet={t} />}
       >
         {(trigger) => (
@@ -93,6 +97,18 @@ function FeedRow({ tweet: t, now }: { tweet: FeedTweet; now: number }) {
           </a>
         )}
       </TweetTooltip>
+      {/* A button cannot sit inside the link, so it is the row's second child. */}
+      {t.kind !== "external" && (
+        <button
+          type="button"
+          className="icon-btn feed__deploy"
+          title={`Deploy a coin from @${t.authorHandle}'s post`}
+          aria-label={`Deploy a coin from @${t.authorHandle}'s post`}
+          onClick={() => onDeploy(t)}
+        >
+          <LaunchIcon />
+        </button>
+      )}
     </li>
   );
 }

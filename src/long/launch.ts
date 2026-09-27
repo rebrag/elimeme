@@ -122,8 +122,170 @@ export function pairingFor(rule: ResolvedRule, pairSource: PairSource, choices: 
   return pairSource === "namer" ? { mode: "namer", choices, fallback: rule.pair } : { mode: "fixed", pair: rule.pair };
 }
 
-function fill(template: string, tweet: TweetEvent): string {
+/** The description template with the tweet filled in: `{handle}` and `{tweetUrl}`. */
+export function fillDescription(template: string, tweet: Pick<TweetEvent, "authorHandle" | "url">): string {
   return template.replace(/\{handle\}/g, tweet.authorHandle).replace(/\{tweetUrl\}/g, tweet.url);
+}
+
+/** The steps of `publishLaunch`, in order, as the timings and the dashboard's progress name them. */
+export type PublishStep = "upload-image" | "upload-metadata" | "prepare" | "broadcast" | "confirmed";
+
+export interface PublishInput {
+  name: string;
+  ticker: string;
+  description: string;
+  /** The pair's token address. */
+  numeraire: Address;
+  image: Pick<ImageBytes, "bytes" | "mime" | "filename">;
+  socialLinks: { label: string; url: string }[];
+  privyToken: string;
+  /** Whether to send the transaction; a dry run stops once long.xyz has prepared it. */
+  live: boolean;
+  /** Anything extra for the dry-run log line. */
+  detail?: Record<string, unknown> | undefined;
+}
+
+export interface PublishDeps {
+  clients: Pick<Clients, "walletClient" | "publicClient" | "account">;
+  api: Pick<LongApi, "uploadImage" | "uploadMetadata" | "prepareLaunch">;
+  log: Logger;
+  /** Called as each step completes. */
+  onStep?: ((step: PublishStep) => void) | undefined;
+  /** Wraps the broadcast and its confirmation; the dashboard passes its transaction queue, the bot nothing. */
+  send?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
+  confirmations?: number | undefined;
+  confirmTimeoutMs?: number | undefined;
+}
+
+export interface Published {
+  imageCid: string;
+  metadataCid: string;
+  prepared: PreparedLaunch;
+  tokenAddress: Address;
+  txHash: Hex | null;
+  dryRun: boolean;
+  /** Gas the launch transaction burned, in wei; null on a dry run. */
+  gasWei: bigint | null;
+  /** Milliseconds from the start to the end of each step. */
+  timings: Partial<Record<PublishStep, number>>;
+}
+
+/** The ticker was free when checked but taken by the time the transaction reached the factory. */
+export class TickerReservedError extends Error {
+  constructor(
+    readonly ticker: string,
+    override readonly cause: unknown,
+  ) {
+    super(
+      `Ticker ${ticker} was reserved between check and send: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.name = "TickerReservedError";
+  }
+}
+
+/**
+ * Puts a decided coin on chain: the picture and the metadata go to IPFS through long.xyz, long.xyz prepares the
+ * factory calldata (the pair is the numeraire), and the hot wallet sends it and waits for two confirmations.
+ * Every launch, the bot's and the dashboard's, ends here.
+ */
+export async function publishLaunch(d: PublishDeps, input: PublishInput): Promise<Published> {
+  const t0 = Date.now();
+  const timings: Partial<Record<PublishStep, number>> = {};
+  const mark = (step: PublishStep) => {
+    timings[step] = Date.now() - t0;
+    d.onStep?.(step);
+  };
+  const { log } = d;
+  const wallet = d.clients.account.address;
+
+  // IPFS uploads are sequential: the metadata names the image.
+  const imageCid = await d.api.uploadImage(input.image.bytes, input.image.filename, input.image.mime);
+  mark("upload-image");
+  const metadataCid = await d.api.uploadMetadata({
+    name: input.name,
+    description: input.description,
+    feeReceiver: wallet,
+    imageHash: `ipfs://${imageCid}`,
+    socialLinks: input.socialLinks,
+  });
+  mark("upload-metadata");
+
+  const prepared = await d.api.prepareLaunch(
+    {
+      launcher: wallet,
+      name: input.name,
+      ticker: input.ticker,
+      numeraire: input.numeraire,
+      tokenURI: `ipfs://${metadataCid}`,
+      feeReceiver: wallet,
+    },
+    input.privyToken,
+  );
+  mark("prepare");
+  log.info({ to: prepared.to, expectedAsset: prepared.expectedAsset, deadline: prepared.deadline }, "launch prepared");
+
+  const base = {
+    name: input.name,
+    ticker: input.ticker,
+    numeraire: input.numeraire,
+    imageCid,
+    metadataCid,
+    prepared,
+    tokenAddress: prepared.expectedAsset,
+    timings,
+  };
+  if (!input.live) {
+    log.warn(
+      { ...base, ...input.detail, calldataBytes: (prepared.data.length - 2) / 2 },
+      "DRY RUN: would send launch tx",
+    );
+    return { ...base, dryRun: true, txHash: null, gasWei: null };
+  }
+
+  const { walletClient, publicClient, account } = d.clients;
+  const send = d.send ?? ((fn) => fn());
+  return send(async () => {
+    let txHash: Hex;
+    try {
+      txHash = await walletClient.sendTransaction({ account, to: prepared.to, data: prepared.data, value: 0n });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("TickerReserved")) throw new TickerReservedError(input.ticker, err);
+      throw err;
+    }
+    mark("broadcast");
+    log.info({ txHash, explorer: `${ROBINHOOD_EXPLORER_URL}/tx/${txHash}` }, "launch tx broadcast");
+
+    const receipt = await publicClient.waitForTransactionReceipt({
+      hash: txHash,
+      confirmations: d.confirmations ?? 2,
+      timeout: d.confirmTimeoutMs ?? 120_000,
+    });
+    mark("confirmed");
+    if (receipt.status !== "success") throw new Error(`Launch transaction ${txHash} reverted`);
+    log.info(
+      {
+        txHash,
+        token: prepared.expectedAsset,
+        url: `https://app.long.xyz/tokens/${prepared.expectedAsset}`,
+        gasUsed: receipt.gasUsed.toString(),
+      },
+      "launch confirmed",
+    );
+    return { ...base, dryRun: false, txHash, gasWei: receipt.gasUsed * receipt.effectiveGasPrice };
+  });
+}
+
+/** Logs when long.xyz has indexed the new asset; best effort, since the transaction is already confirmed. */
+export async function pollIndexed(api: Pick<LongApi, "isAssetIndexed">, log: Logger, token: Address): Promise<void> {
+  for (let i = 0; i < 10; i++) {
+    if (await api.isAssetIndexed(token)) {
+      log.info({ token }, "asset indexed on long.xyz");
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 6000));
+  }
+  log.warn({ token }, "asset not indexed after 60s (tx is confirmed; indexer may be slow)");
 }
 
 export class Launcher {
@@ -147,7 +309,6 @@ export class Launcher {
     const { log } = this.d;
     const settings = this.d.settings();
     const mode = effectiveImageMode(rule, settings.imageSource);
-    const wallet = this.d.clients.account.address;
     // Every paid call below is booked against this tweet, so the dashboard can say what each launch cost.
     const tag: SpendTag = { tweetId: tweet.id, handle: tweet.authorHandle, ruleId: rule.id, dryRun: !settings.live };
 
@@ -267,38 +428,24 @@ export class Launcher {
       pairOutcome,
     };
 
-    // 4. IPFS uploads (sequential: metadata needs the image CID).
-    const imageCid = await this.d.api.uploadImage(image.bytes, image.filename, image.mime);
-    mark("upload-image");
-    // Description is a template fill, not model output: every generated token sits on the launch critical path.
-    const metadataCid = await this.d.api.uploadMetadata({
-      name: chosen.name,
-      description: fill(rule.description, tweet),
-      feeReceiver: wallet,
-      imageHash: `ipfs://${imageCid}`,
-      socialLinks: [{ label: "X", url: tweet.url }],
-    });
-    mark("upload-metadata");
-
-    // 5. Backend prepares the launch calldata (pair == numeraire).
-    const prepared = await this.d.api.prepareLaunch(
+    // 4. The uploads, the preparation and the transaction, shared with the dashboard's manual deploy.
+    const published = await publishLaunch(
+      { clients: this.d.clients, api: this.d.api, log, onStep: mark },
       {
-        launcher: wallet,
         name: chosen.name,
         ticker,
+        // Description is a template fill, not model output: every generated token sits on the launch critical path.
+        description: fillDescription(rule.description, tweet),
         numeraire: pair.address as Address,
-        tokenURI: `ipfs://${metadataCid}`,
-        feeReceiver: wallet,
+        image,
+        socialLinks: [{ label: "X", url: tweet.url }],
+        privyToken: token,
+        live: settings.live,
+        detail: { pairSymbol: pair.symbol, pairOutcome, idea, chosen, image: imageRecord, decisions },
       },
-      token,
     );
-    mark("prepare");
-    log.info(
-      { to: prepared.to, expectedAsset: prepared.expectedAsset, deadline: prepared.deadline },
-      "launch prepared",
-    );
-
-    const base = {
+    void pollIndexed(this.d.api, log, published.tokenAddress);
+    return {
       name: chosen.name,
       ticker,
       pairSymbol: pair.symbol,
@@ -309,48 +456,14 @@ export class Launcher {
       chosen,
       image: imageRecord,
       decisions,
-      imageCid,
-      metadataCid,
-      prepared,
-      tokenAddress: prepared.expectedAsset,
+      imageCid: published.imageCid,
+      metadataCid: published.metadataCid,
+      prepared: published.prepared,
+      tokenAddress: published.tokenAddress,
+      txHash: published.txHash,
+      dryRun: published.dryRun,
       timings,
     };
-
-    if (!settings.live) {
-      log.warn({ ...base, calldataBytes: (prepared.data.length - 2) / 2 }, "DRY RUN: would send launch tx");
-      return { ...base, dryRun: true, txHash: null };
-    }
-
-    // 6. Send it.
-    const { walletClient, publicClient, account } = this.d.clients;
-    let txHash: Hex;
-    try {
-      txHash = await walletClient.sendTransaction({ account, to: prepared.to, data: prepared.data, value: 0n });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("TickerReserved")) {
-        throw new Error(`Ticker ${ticker} was reserved between check and send: ${msg}`, { cause: err });
-      }
-      throw err;
-    }
-    mark("broadcast");
-    log.info({ txHash, explorer: `${ROBINHOOD_EXPLORER_URL}/tx/${txHash}` }, "launch tx broadcast");
-
-    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, confirmations: 2, timeout: 120_000 });
-    mark("confirmed");
-    if (receipt.status !== "success") throw new Error(`Launch transaction ${txHash} reverted`);
-    log.info(
-      {
-        txHash,
-        token: prepared.expectedAsset,
-        url: `https://app.long.xyz/tokens/${prepared.expectedAsset}`,
-        gasUsed: receipt.gasUsed.toString(),
-      },
-      "launch confirmed",
-    );
-
-    void this.pollIndexed(prepared.expectedAsset);
-    return { ...base, dryRun: false, txHash };
   }
 
   /**
@@ -429,17 +542,6 @@ export class Launcher {
     }
     if (rule.fallbackImage) return images.fromFile(rule.fallbackImage);
     throw new Error(`no image available for rule ${rule.id}: set OPENAI_API_KEY, pre-generate, or add fallbackImage`);
-  }
-
-  private async pollIndexed(token: Address): Promise<void> {
-    for (let i = 0; i < 10; i++) {
-      if (await this.d.api.isAssetIndexed(token)) {
-        this.d.log.info({ token }, "asset indexed on long.xyz");
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 6000));
-    }
-    this.d.log.warn({ token }, "asset not indexed after 60s (tx is confirmed; indexer may be slow)");
   }
 
   async walletBalance(): Promise<string> {

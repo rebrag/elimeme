@@ -1,5 +1,5 @@
 import { formatCost, type LaunchEstimate } from "../../../src/config/pricing.js";
-import type { BotMode, InstanceView } from "../../../src/dashboard/types.js";
+import type { BotMode, FeedTweet, InstanceView } from "../../../src/dashboard/types.js";
 import type { BotAction, BotState } from "../hooks/useBot.js";
 import { useNow } from "../hooks/useNow.js";
 import { describeBuild, formatDuration, timeAgo } from "../lib/format.js";
@@ -51,9 +51,11 @@ interface Props {
   estimate: LaunchEstimate | null;
   /** Off screen but mounted, so nothing here is lost while another view is up. */
   hidden?: boolean;
+  /** Opens the manual deploy form for a feed tweet. */
+  onDeploy: (tweet: FeedTweet) => void;
 }
 
-export function BotPanel({ bot, estimate, hidden = false }: Props) {
+export function BotPanel({ bot, estimate, hidden = false, onDeploy }: Props) {
   const data = bot.data;
   const here = data?.here ?? null;
   const state = runState(here, bot.busy);
@@ -335,7 +337,7 @@ export function BotPanel({ bot, estimate, hidden = false }: Props) {
                   <span className="muted"> · last {here.recentTweets.length}, hover one for the post</span>
                 ) : null}
               </p>
-              <FeedList tweets={here.recentTweets} now={now} />
+              <FeedList tweets={here.recentTweets} now={now} onDeploy={onDeploy} />
             </section>
           )}
 
