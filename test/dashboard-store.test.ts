@@ -78,6 +78,75 @@ describe("DashboardStore", () => {
     expect(raw.futureThing).toEqual([{ keep: true }]);
   });
 
+  it("reads a tweet record from before counts were kept, and stamps the current version on a write", async () => {
+    await writeFile(
+      join(dir, "dashboard.json"),
+      JSON.stringify({
+        version: 1,
+        tweets: {
+          "1": {
+            id: "1",
+            url: "https://x.com/a/status/1",
+            text: "old",
+            authorName: "A",
+            authorHandle: "a",
+            mediaUrls: [],
+            fetchedAt: "2026-09-01T00:00:00.000Z",
+          },
+        },
+      }),
+      "utf8",
+    );
+    const store = await open();
+    expect(store.getTweet("1")).toEqual({
+      version: 1,
+      id: "1",
+      url: "https://x.com/a/status/1",
+      text: "old",
+      authorName: "A",
+      authorHandle: "a",
+      avatarUrl: null,
+      verified: false,
+      mediaUrls: [],
+      kind: "original",
+      createdAt: null,
+      stats: null,
+      replyTo: null,
+      parent: null,
+      fetchedAt: "2026-09-01T00:00:00.000Z",
+    });
+    const written = store.putTweet({
+      id: "2",
+      url: "https://x.com/a/status/2",
+      text: "new",
+      authorName: "A",
+      authorHandle: "a",
+      avatarUrl: null,
+      verified: true,
+      mediaUrls: [],
+      kind: "quote",
+      createdAt: null,
+      stats: { likes: 1, replies: 0, retweets: null },
+      replyTo: null,
+      parent: {
+        id: "0",
+        url: "https://x.com/b/status/0",
+        text: "quoted",
+        authorName: "B",
+        authorHandle: "b",
+        avatarUrl: null,
+        verified: false,
+        mediaUrls: [],
+        createdAt: null,
+        stats: { likes: 5, replies: 2, retweets: 1 },
+      },
+    });
+    expect(written.version).toBe(2);
+    await store.flush();
+    const again = await open();
+    expect(again.getTweet("2")).toEqual(written);
+  });
+
   it("tracks the latest and pending claim per token, newest first", async () => {
     const store = await open();
     store.upsertClaim(claim("a", "confirmed"));

@@ -1,0 +1,97 @@
+{
+  "__typename": "Tweet",
+  "favorite_count": 0,
+  "in_reply_to_screen_name": "thebasedcapital",
+  "in_reply_to_status_id_str": "2103988643324887233",
+  "in_reply_to_user_id_str": "1549055479875342336",
+  "lang": "en",
+  "created_at": "2026-09-26T23:24:41.000Z",
+  "display_text_range": [
+    17,
+    132
+  ],
+  "entities": {
+    "user_mentions": [
+      {
+        "id_str": "1549055479875342336",
+        "indices": [
+          0,
+          16
+        ],
+        "name": "basedcapital",
+        "screen_name": "thebasedcapital"
+      }
+    ]
+  },
+  "id_str": "2103989165125673182",
+  "text": "@thebasedcapital That is why I'm genuinely hoping X management gets their shit together and fixes this. \n\nIt will ruin this platform",
+  "user": {
+    "id_str": "1594119001684299781",
+    "name": "Benjamin De Kraker",
+    "screen_name": "BenjaminDEKR",
+    "is_blue_verified": true,
+    "profile_image_shape": "Circle",
+    "verified": false,
+    "profile_image_url_https": "https://pbs.twimg.com/profile_images/2006784699251748864/fZ1xQPWe_normal.jpg"
+  },
+  "edit_control": {
+    "edit_tweet_ids": [
+      "2103989165125673182"
+    ],
+    "editable_until_msecs": "1790468681000",
+    "edits_remaining": "5",
+    "is_edit_eligible": false
+  },
+  "conversation_count": 0,
+  "news_action_type": "conversation",
+  "parent": {
+    "favorite_count": 2,
+    "in_reply_to_screen_name": "BenjaminDEKR",
+    "in_reply_to_status_id_str": "2103962065744626140",
+    "in_reply_to_user_id_str": "1594119001684299781",
+    "lang": "en",
+    "reply_count": 1,
+    "retweet_count": 0,
+    "created_at": "2026-09-26T23:22:37.000Z",
+    "display_text_range": [
+      14,
+      293
+    ],
+    "entities": {
+      "user_mentions": [
+        {
+          "id_str": "1594119001684299781",
+          "indices": [
+            0,
+            13
+          ],
+          "name": "Benjamin De Kraker",
+          "screen_name": "BenjaminDEKR"
+        }
+      ]
+    },
+    "id_str": "2103988643324887233",
+    "text": "@BenjaminDEKR the incentives are broken at the platform level. every crypto scam account buys a blue check for eight dollars, engagement farms replies, and the algorithm pays out for the interaction. x money adds actual money movement to that loop, which is how you get telegram circa 2021 but",
+    "user": {
+      "id_str": "1549055479875342336",
+      "name": "basedcapital",
+      "screen_name": "thebasedcapital",
+      "is_blue_verified": true,
+      "profile_image_shape": "Circle",
+      "verified": false,
+      "profile_image_url_https": "https://pbs.twimg.com/profile_images/2038276727496142848/2x4dxfVC_normal.jpg"
+    },
+    "edit_control": {
+      "edit_tweet_ids": [
+        "2103988643324887233"
+      ],
+      "editable_until_msecs": "1790468557000",
+      "edits_remaining": "5",
+      "is_edit_eligible": false
+    },
+    "isEdited": false,
+    "isStaleEdit": false
+  },
+  "isEdited": false,
+  "isStaleEdit": false
+}

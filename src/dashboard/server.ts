@@ -13,14 +13,18 @@ import {
   writeSettings,
 } from "../config/settings.js";
 import type { Logger } from "../logger.js";
+import { LongApiError } from "../long/api.js";
 import { ROBINHOOD_CHAIN_ID } from "../long/constants.js";
+import { PrivyAuthError } from "../long/privy.js";
 import { BotError, type BotService } from "./bots.js";
 import { ClaimError, type ClaimService } from "./claims.js";
+import { DeployError, type DeployService } from "./deploy.js";
 import { ImageError, type TokenImageProxy } from "./images.js";
 import { applyRulesEdit, inspectRules, readRulesFile, RulesError, saveRulesText } from "./rules-edit.js";
 import type { PortfolioService } from "./service.js";
 import { isSpendRange, SPEND_RANGES, type SpendReader } from "./spend.js";
 import { SwapError, type SwapService } from "./swaps.js";
+import type { TweetService } from "./tweets.js";
 import type { ApiError, HealthView, RulesEdit, RulesView, SettingsSeeds, SettingsView, SwapRequest } from "./types.js";
 
 /** Browsers cannot add this header from a plain form or cross-site request, which is what keeps claims local. */
@@ -37,6 +41,20 @@ export interface SettingsDeps {
   canGenerate: boolean;
 }
 
+export type DeployApi = Pick<
+  DeployService,
+  | "list"
+  | "get"
+  | "start"
+  | "checkTicker"
+  | "ideas"
+  | "stageUrl"
+  | "stageUpload"
+  | "stageGenerated"
+  | "stageLogos"
+  | "image"
+>;
+
 export interface RulesDeps {
   /** Absolute path of the rules file this dashboard edits: the wallet's own, or the RULES_FILE override. */
   file: string;
@@ -51,6 +69,9 @@ export interface ServerDeps {
   images: TokenImageProxy;
   /** The API-credit ledger the bot and its scripts write in this state directory. */
   spend: Pick<SpendReader, "view">;
+  /** Posts by id, for the previews. */
+  tweets: Pick<TweetService, "get">;
+  deploy: DeployApi;
   settings: SettingsDeps;
   rules: RulesDeps;
   /** Also accepts a refresh of the long.xyz fee index; used by the Claim flow's manual refresh. */
@@ -106,6 +127,8 @@ async function parseBody<T>(c: Context, schema: z.ZodType<T>, code = "invalid_bo
   return result.data;
 }
 
+/** A tweet id is a snowflake: digits only. */
+const TWEET_ID = /^\d{1,25}$/;
 const PidBody = z.object({ pid: z.number().int().positive() });
 const StopBody = PidBody.extend({ drainTimeoutMs: z.number().int().positive().max(3_600_000).optional() });
 const SettingsBody = z.object({ revision: z.number().int().nonnegative(), patch: SettingsPatchSchema });
@@ -115,6 +138,30 @@ const RulesBody = z.object({
   rules: z.array(z.record(z.string(), z.unknown()).and(z.object({ index: z.number().int().nonnegative().nullable() }))),
 });
 const RawRulesBody = z.object({ etag: z.string().min(1), raw: z.string() });
+
+const tweetId = z.string().regex(TWEET_ID, "must be a tweet id");
+const DeployBody = z.object({
+  tweetId,
+  name: z.string().trim().min(1).max(40),
+  ticker: z.string().trim().min(1).max(15),
+  pair: z.string().trim().min(1),
+  imageId: z.string().uuid(),
+  website: z.string().trim().max(200).optional(),
+  description: z.string().trim().max(500).optional(),
+});
+const IdeasBody = z.object({ tweetId, pair: z.string().trim().min(1).optional() });
+const ImageUrlBody = z.object({
+  url: z.string().url().max(2000),
+  source: z.enum(["tweet", "parent", "avatar", "url"]).default("url"),
+});
+const GenerateBody = z.object({ tweetId, scene: z.string().trim().min(1).max(600), pair: z.string().trim().min(1) });
+const LogosBody = z.object({
+  tweetId,
+  name: z.string().trim().min(1).max(40),
+  ticker: z.string().trim().min(1).max(15),
+});
+/** Uploads are read whole; anything larger than a logo is refused before that. */
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 export function createDashboardApp(d: ServerDeps): Hono {
   const app = new Hono();
@@ -198,6 +245,85 @@ export function createDashboardApp(d: ServerDeps): Hono {
     const swap = await d.swaps.get(c.req.param("id"));
     if (!swap) return c.json<ApiError>({ error: "Unknown swap", code: "unknown_swap" }, 404);
     return c.json(swap);
+  });
+
+  // ---- posts ----
+
+  app.get("/api/tweets/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!TWEET_ID.test(id)) return c.json<ApiError>({ error: "Bad tweet id", code: "invalid_id" }, 400);
+    const tweet = await d.tweets.get(id);
+    if (!tweet) return c.json<ApiError>({ error: "Tweet unavailable", code: "tweet_unavailable" }, 404);
+    return c.json(tweet);
+  });
+
+  // ---- manual deploy ----
+
+  app.get("/api/deploy", async (c) => c.json(await d.deploy.list()));
+
+  app.post("/api/deploy", async (c) => {
+    const body = await parseBody(c, DeployBody, "invalid_deploy");
+    const deploy = await d.deploy.start({
+      tweetId: body.tweetId,
+      name: body.name,
+      ticker: body.ticker,
+      pair: body.pair,
+      imageId: body.imageId,
+      ...(body.website !== undefined ? { website: body.website } : {}),
+      ...(body.description !== undefined ? { description: body.description } : {}),
+    });
+    return c.json({ deploy }, 202);
+  });
+
+  app.get("/api/deploy/ticker/:ticker", async (c) => c.json(await d.deploy.checkTicker(c.req.param("ticker"))));
+
+  app.post("/api/deploy/ideas", async (c) => {
+    const { tweetId: id, pair } = await parseBody(c, IdeasBody);
+    return c.json(await d.deploy.ideas(id, pair));
+  });
+
+  app.post("/api/deploy/images/url", async (c) => {
+    const { url, source } = await parseBody(c, ImageUrlBody);
+    return c.json(await d.deploy.stageUrl(url, source));
+  });
+
+  app.post("/api/deploy/images/upload", async (c) => {
+    let file: unknown;
+    try {
+      file = (await c.req.parseBody())["file"];
+    } catch {
+      throw new BodyError("Request body must be multipart form data with a file field");
+    }
+    if (!(file instanceof File)) throw new BodyError("Send the picture as the form field 'file'");
+    if (file.size > MAX_UPLOAD_BYTES) throw new DeployError("The picture is over 8 MB", 422, "bad_image");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return c.json(await d.deploy.stageUpload({ bytes, mime: file.type }));
+  });
+
+  app.post("/api/deploy/images/generate", async (c) => {
+    const { tweetId: id, scene, pair } = await parseBody(c, GenerateBody);
+    return c.json(await d.deploy.stageGenerated(id, scene, pair));
+  });
+
+  app.post("/api/deploy/images/logos", async (c) => {
+    const { tweetId: id, name, ticker } = await parseBody(c, LogosBody);
+    return c.json(await d.deploy.stageLogos(id, name, ticker));
+  });
+
+  app.get("/api/deploy/images/:id", async (c) => {
+    const image = await d.deploy.image(c.req.param("id"));
+    if (!image) return c.json<ApiError>({ error: "Unknown picture", code: "unknown_image" }, 404);
+    c.header("ETag", image.etag);
+    c.header("Cache-Control", "private, max-age=86400, immutable");
+    if (c.req.header("if-none-match") === image.etag) return c.body(null, 304);
+    c.header("Content-Type", image.mime);
+    return c.body(new Uint8Array(image.bytes));
+  });
+
+  app.get("/api/deploy/:id", async (c) => {
+    const deploy = await d.deploy.get(c.req.param("id"));
+    if (!deploy) return c.json<ApiError>({ error: "Unknown deploy", code: "unknown_deploy" }, 404);
+    return c.json(deploy);
   });
 
   // ---- API credits ----
@@ -333,10 +459,18 @@ export function createDashboardApp(d: ServerDeps): Hono {
       if (err.swap) body.swap = err.swap;
       return c.json(body, err.status);
     }
+    if (err instanceof DeployError) {
+      const body: ApiError = { error: err.message, code: err.code };
+      if (err.deploy) body.deploy = err.deploy;
+      return c.json(body, err.status);
+    }
     if (err instanceof BotError) {
       const body: ApiError = { error: err.message, code: err.code };
       if (err.logTail) body.logTail = err.logTail;
       return c.json(body, err.status);
+    }
+    if (err instanceof PrivyAuthError || err instanceof LongApiError) {
+      return c.json<ApiError>({ error: err.message, code: "upstream" }, 502);
     }
     if (err instanceof RulesError) return c.json<ApiError>({ error: err.message, code: err.code }, err.status);
     if (err instanceof ImageError) return c.json<ApiError>({ error: err.message, code: err.code }, err.status);

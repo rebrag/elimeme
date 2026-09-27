@@ -141,6 +141,26 @@ export class PrivySession {
     }
   }
 
+  /**
+   * Adopts a newer cache file. The bot and the dashboard share the file, and a refresh rotates the refresh token,
+   * so whichever process refreshed last holds the only good one; the other must read it back before it refreshes
+   * with its stale copy, which Privy would refuse and which would then cost a sign-in.
+   */
+  private async reload(): Promise<boolean> {
+    let raw: TokenCache;
+    try {
+      raw = JSON.parse(await readFile(this.file, "utf8")) as TokenCache;
+    } catch {
+      return false;
+    }
+    if (raw.address?.toLowerCase() !== this.account.address.toLowerCase()) return false;
+    if (this.cache && (raw.savedAt ?? "") <= (this.cache.savedAt ?? "")) return false;
+    if (raw.caId) this.caId = raw.caId;
+    this.cache = raw;
+    this.log.info({ savedAt: raw.savedAt }, "privy session picked up from disk");
+    return true;
+  }
+
   private async saveCache(tokens: PrivyTokens): Promise<void> {
     this.cache = {
       token: tokens.token,
@@ -171,19 +191,39 @@ export class PrivySession {
   }
 
   private async ensure(minTtlSec: number): Promise<string> {
-    const now = Math.floor(Date.now() / 1000);
-    if (this.cache?.token) {
-      const exp = jwtExp(this.cache.token);
-      if (exp !== undefined && exp - now > minTtlSec) return this.cache.token;
-    }
+    await this.reload();
+    const fresh = this.freshToken(minTtlSec);
+    if (fresh) return fresh;
     if (this.cache?.refreshToken) {
+      const used = this.cache.refreshToken;
       try {
         return await this.refresh();
       } catch (err) {
-        this.log.warn({ err: (err as Error).message }, "privy refresh failed; falling back to SIWE login");
+        this.log.warn({ err: (err as Error).message }, "privy refresh failed");
+        // Another process may have rotated the session meanwhile: its file is the one to trust.
+        if (await this.reload()) {
+          const token = this.freshToken(minTtlSec);
+          if (token) return token;
+          if (this.cache?.refreshToken && this.cache.refreshToken !== used) {
+            try {
+              return await this.refresh();
+            } catch (again) {
+              this.log.warn({ err: (again as Error).message }, "privy refresh failed with the token from disk");
+            }
+          }
+        }
+        this.log.warn("falling back to SIWE login");
       }
     }
     return this.login();
+  }
+
+  /** The cached access token when it still has `minTtlSec` of life. */
+  private freshToken(minTtlSec: number): string | undefined {
+    if (!this.cache?.token) return undefined;
+    const exp = jwtExp(this.cache.token);
+    const now = Math.floor(Date.now() / 1000);
+    return exp !== undefined && exp - now > minTtlSec ? this.cache.token : undefined;
   }
 
   async refresh(): Promise<string> {

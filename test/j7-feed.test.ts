@@ -28,6 +28,8 @@ describe("j7tracker payloads", () => {
       kind: "original",
       url: "https://x.com/himgajria/status/2098867685312671894",
       mediaUrls: ["https://pbs.twimg.com/media/example1.jpg"],
+      verified: true,
+      label: "Crypto trader / KOL",
     });
     expect(t?.createdAt.toISOString()).toBe(new Date(1789244025911).toISOString());
     expect(t?.text).toContain("mindshare");
@@ -41,6 +43,8 @@ describe("j7tracker payloads", () => {
       url: "https://x.com/tyleralterman/status/2098858181510259151",
       authorHandle: "tyleralterman",
       authorName: "Tyler",
+      avatarUrl: undefined,
+      verified: undefined,
       text: "",
       mediaUrls: [],
     });

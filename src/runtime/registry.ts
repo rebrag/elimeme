@@ -54,16 +54,23 @@ const FeedTweetSchema = z
     authorName: z.string().default(""),
     authorHandle: z.string().default(""),
     avatarUrl: nullableString,
+    verified: z.boolean().default(false),
     mediaUrls: z.array(z.string()).default([]),
     kind: z.enum(["original", "reply", "retweet", "quote", "external"]).catch("original"),
+    label: nullableString,
     createdAt: z.string(),
     receivedAt: z.string(),
     parent: z
       .object({
+        id: z.string().default(""),
         url: z.string(),
         authorHandle: z.string(),
         authorName: z.string().default(""),
+        avatarUrl: nullableString,
+        verified: z.boolean().default(false),
+        createdAt: nullableString,
         text: z.string().default(""),
+        mediaUrls: z.array(z.string()).default([]),
       })
       .loose()
       .nullable()

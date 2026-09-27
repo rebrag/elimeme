@@ -4,9 +4,9 @@
  * Bigints travel as decimal strings; USD values are numbers, null when a price source was unavailable.
  */
 import type { Address, Hex } from "viem";
-import type { TweetKind } from "../feed/types.js";
+import type { TweetKind, TweetStats } from "../feed/types.js";
 
-export type { TweetKind };
+export type { TweetKind, TweetStats };
 
 export type ClaimStatus = "pending" | "confirmed" | "failed";
 
@@ -134,13 +134,32 @@ export interface TweetContent {
   authorHandle: string;
   /** Profile picture; null when the source did not carry one. */
   avatarUrl: string | null;
+  /** Blue check; false when the source did not say. */
+  verified: boolean;
   mediaUrls: string[];
 }
 
-/** The post that triggered a launch, as X's public embed endpoint describes it. */
+/** The post a reply answers or a quote wraps, as a preview shows it inside the tweet's card. */
+export interface NestedTweetView extends TweetContent {
+  createdAt: string | null;
+  stats: TweetStats | null;
+}
+
+/**
+ * A post as X's public embed endpoint describes it: the trigger of a launch, or any feed tweet the preview asks
+ * about. Records before version 2 lack the counts and the nested post; they are refetched once.
+ */
 export interface TweetView extends TweetContent {
+  version: number;
+  kind: "original" | "reply" | "quote";
   /** When it was posted; null when the embed payload did not say. */
   createdAt: string | null;
+  /** Its own counts; null on a record fetched before they were kept. X never says how often it was reposted. */
+  stats: TweetStats | null;
+  /** Who a reply answers, even when the answered post itself is gone. */
+  replyTo: { handle: string; id: string } | null;
+  /** The quoted or answered post, when X served it. */
+  parent: NestedTweetView | null;
   fetchedAt: string;
 }
 
@@ -286,8 +305,86 @@ export interface ApiError {
   code?: string;
   claim?: ClaimRecord;
   swap?: SwapRecord;
+  deploy?: DeployRecord;
   /** Last lines of the bot log when a start failed. */
   logTail?: string[];
+}
+
+// ---- Manual deploy: a coin launched by hand from the dashboard, off a feed tweet ----
+
+export type DeployStatus = "pending" | "confirmed" | "failed";
+/** Where a deploy is: queued, then the steps of `publishLaunch` in order, then done. */
+export type DeployStep = "queued" | "upload-image" | "upload-metadata" | "prepare" | "broadcast" | "confirmed" | "done";
+
+/** Where a staged picture came from. */
+export type StagedSource = "tweet" | "parent" | "avatar" | "upload" | "url" | "generated" | "found";
+
+/** A picture waiting under the cache directory to be launched with; the page shows it from `url`. */
+export interface StagedImage {
+  id: string;
+  url: string;
+  source: StagedSource;
+  mime: string;
+  bytes: number;
+  /** The gmgn coin a found logo was copied from. */
+  borrowed: BorrowedLogo | null;
+}
+
+export interface DeployRequest {
+  tweetId: string;
+  name: string;
+  ticker: string;
+  /** The pair's symbol. */
+  pair: string;
+  imageId: string;
+  website?: string;
+  /** The token description; the rules' default template when omitted. */
+  description?: string;
+}
+
+export interface DeployRecord {
+  id: string;
+  tweetId: string;
+  tweetUrl: string;
+  handle: string;
+  name: string;
+  ticker: string;
+  pairSymbol: string;
+  numeraire: Address;
+  image: { id: string; source: StagedSource; borrowed: BorrowedLogo | null };
+  website: string | null;
+  description: string;
+  /** The dashboard ran with LIVE=false: everything but the transaction. */
+  dryRun: boolean;
+  status: DeployStatus;
+  step: DeployStep;
+  startedAt: string;
+  finishedAt: string | null;
+  imageCid: string | null;
+  metadataCid: string | null;
+  txHash: Hex | null;
+  tokenAddress: Address | null;
+  gasWei: string | null;
+  error: string | null;
+}
+
+/** What the namer suggested for a post, for the deploy form's dropdowns. */
+export interface DeployIdeas {
+  tweetId: string;
+  pair: string;
+  pairOutcome: PairOutcome;
+  candidates: { ticker: string; name: string; imagePrompt: string }[];
+  keyword: string;
+}
+
+export interface TickerCheck {
+  input: string;
+  /** The ticker as the factory would see it; null when nothing valid is left of the input. */
+  normalized: string | null;
+  available: boolean;
+  reason: "invalid" | "taken" | null;
+  /** Free suffixed forms of a taken ticker. */
+  suggestions: string[];
 }
 
 // ---- Bot control: settings, instance registry, rules editing ----
@@ -373,14 +470,29 @@ export type InstancePhase = "starting" | "running" | "stopping";
  */
 export type FeedOutcome = "unmatched" | "paused" | "skipped" | "launching" | "launched" | "failed";
 
+/** The post a reply answers or a quote wraps, as far as the feed described it. */
+export interface FeedParent {
+  id: string;
+  url: string;
+  authorHandle: string;
+  authorName: string;
+  avatarUrl: string | null;
+  verified: boolean;
+  createdAt: string | null;
+  /** Usually empty: the feed names the author and the dashboard fetches the rest on demand. */
+  text: string;
+  mediaUrls: string[];
+}
+
 /** One tweet the feed delivered, with what the bot made of it; the newest first in the registry record. */
 export interface FeedTweet extends TweetContent {
   kind: TweetKind;
+  /** How j7tracker labels the account ("Crypto trader / KOL"); null when the feed gave none. */
+  label: string | null;
   /** When it was posted, and when the feed delivered it. */
   createdAt: string;
   receivedAt: string;
-  /** The post a reply answers or a quote wraps; text is usually empty (the feed only names the author). */
-  parent: { url: string; authorHandle: string; authorName: string; text: string } | null;
+  parent: FeedParent | null;
   /** Id of the rule that matched, or null when none did. */
   rule: string | null;
   outcome: FeedOutcome;

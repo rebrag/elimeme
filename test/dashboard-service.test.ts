@@ -8,7 +8,8 @@ import type { Pair } from "../src/config/pairs.js";
 import { refreshIntervalMs, PortfolioService, tweetIdFromLaunch } from "../src/dashboard/service.js";
 import { DashboardStore, type ChainLaunch } from "../src/dashboard/store.js";
 import type { EthUsdSource } from "../src/dashboard/prices.js";
-import type { ParentTweet } from "../src/feed/types.js";
+import { TweetService } from "../src/dashboard/tweets.js";
+import type { TweetDetail } from "../src/feed/types.js";
 import type { LongApi } from "../src/long/api.js";
 import { BuilderFeesSchema, LongAssetSchema } from "../src/long/assets.js";
 import { StateStore } from "../src/store/state.js";
@@ -148,17 +149,23 @@ describe("PortfolioService", () => {
       ),
     };
     const tweets = {
-      fetch: vi.fn((id: string): Promise<ParentTweet | undefined> =>
+      fetch: vi.fn((id: string): Promise<TweetDetail | undefined> =>
         Promise.resolve({
           id,
           url: `https://x.com/roblox/status/${id}`,
           authorHandle: "roblox",
           authorName: "Roblox",
+          verified: true,
           text: "hello world",
           mediaUrls: ["https://pbs.twimg.com/media/x.jpg"],
+          stats: { likes: 3, replies: 1, retweets: null },
+          kind: "original",
+          replyTo: null,
+          parent: null,
         }),
       ),
     };
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
     // What the chain scan has found; empty unless a test puts launches there.
     const chain: ChainLaunch[] = [];
     const chainLaunches = { launches: vi.fn((_mode: "serve" | "revalidate") => Promise.resolve(chain)) };
@@ -170,10 +177,10 @@ describe("PortfolioService", () => {
       store,
       prices: { get: () => Promise.resolve(2000) } as unknown as EthUsdSource,
       pairs,
-      tweets: tweets,
+      tweets: new TweetService({ store, fetcher: tweets, log }),
       chainLaunches,
       spend: { total: () => Promise.resolve(spendTotal) },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      log,
     });
     /**
      * A first read answers with the long.xyz figures pending and fetches them in the background; this lets those

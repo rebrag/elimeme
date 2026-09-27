@@ -102,14 +102,41 @@ describe("instance registry", () => {
         recentTweets: [
           { id: "1", url: "https://x.com/a/status/1", createdAt: at, receivedAt: at, outcome: "launched" },
           { id: "2", url: "https://x.com/a/status/2", createdAt: at, receivedAt: at, outcome: "not-a-thing" },
+          {
+            id: "3",
+            url: "https://x.com/a/status/3",
+            createdAt: at,
+            receivedAt: at,
+            kind: "reply",
+            parent: { url: "https://x.com/b/status/0", authorHandle: "b" },
+          },
         ],
       }),
       "utf8",
     );
     const read = await readInstance(dir, 11);
-    expect(read?.recentTweets).toHaveLength(2);
-    expect(read?.recentTweets[0]).toMatchObject({ id: "1", outcome: "launched", kind: "original", parent: null });
+    expect(read?.recentTweets).toHaveLength(3);
+    expect(read?.recentTweets[0]).toMatchObject({
+      id: "1",
+      outcome: "launched",
+      kind: "original",
+      parent: null,
+      verified: false,
+      label: null,
+    });
     expect(read?.recentTweets[1]?.outcome).toBe("unmatched");
+    // A parent from before the feed kept the parent's picture and date reads with blanks.
+    expect(read?.recentTweets[2]?.parent).toEqual({
+      id: "",
+      url: "https://x.com/b/status/0",
+      authorHandle: "b",
+      authorName: "",
+      avatarUrl: null,
+      verified: false,
+      createdAt: null,
+      text: "",
+      mediaUrls: [],
+    });
   });
 
   it("round-trips the control file and clears it with the instance", async () => {

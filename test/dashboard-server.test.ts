@@ -6,7 +6,8 @@ import type { Address } from "viem";
 import { BotError, type BotService } from "../src/dashboard/bots.js";
 import { ClaimError, type ClaimService } from "../src/dashboard/claims.js";
 import { ImageError, type TokenImageProxy } from "../src/dashboard/images.js";
-import { createDashboardApp, REQUEST_HEADER_VALUE } from "../src/dashboard/server.js";
+import { DeployError } from "../src/dashboard/deploy.js";
+import { createDashboardApp, REQUEST_HEADER_VALUE, type DeployApi } from "../src/dashboard/server.js";
 import type { PortfolioService } from "../src/dashboard/service.js";
 import { SpendReader } from "../src/dashboard/spend.js";
 import { SwapError, type SwapService } from "../src/dashboard/swaps.js";
@@ -14,13 +15,17 @@ import type {
   ApiError,
   BotOverview,
   ClaimRecord,
+  DeployRecord,
+  DeployRequest,
   Portfolio,
   RulesView,
   SettingsSeeds,
   SettingsView,
   SpendView,
   SwapQuoteView,
+  StagedImage,
   SwapRecord,
+  TweetView,
 } from "../src/dashboard/types.js";
 import { loadPairs } from "../src/config/pairs.js";
 import { record } from "./helpers/instance.js";
@@ -221,6 +226,48 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
   const refreshFees = vi.fn(() => Promise.resolve({}));
   const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
   const spend = new SpendReader(join(dir, "spend.jsonl"));
+  const tweets = {
+    get: vi.fn((id: string): Promise<TweetView | null> =>
+      Promise.resolve(id === "2103989443711598610" ? tweetView : null),
+    ),
+  };
+  const staged: StagedImage = {
+    id: "11111111-1111-4111-8111-111111111111",
+    url: "/api/deploy/images/11111111-1111-4111-8111-111111111111",
+    source: "upload",
+    mime: "image/png",
+    bytes: 4,
+    borrowed: null,
+  };
+  const deploy = {
+    list: vi.fn(() => Promise.resolve([pendingDeploy])),
+    get: vi.fn((id: string) => Promise.resolve(id === "d1" ? pendingDeploy : undefined)),
+    start: vi.fn((req: DeployRequest) => {
+      if (req.ticker === "KANT") throw new DeployError("already launching", 409, "deploy_pending", pendingDeploy);
+      return Promise.resolve({ ...pendingDeploy, id: "d2", ticker: req.ticker, name: req.name });
+    }),
+    checkTicker: vi.fn((input: string) =>
+      Promise.resolve({
+        input,
+        normalized: input.toUpperCase(),
+        available: input !== "taken",
+        reason: null,
+        suggestions: [],
+      }),
+    ),
+    ideas: vi.fn((tweetId: string, pair?: string) =>
+      Promise.resolve({ tweetId, pair: pair ?? "TSLA", pairOutcome: "rule", candidates: [], keyword: "k" }),
+    ),
+    stageUrl: vi.fn((url: string, source: string) => Promise.resolve({ ...staged, source })),
+    stageUpload: vi.fn((file: { bytes: Uint8Array; mime: string }) =>
+      Promise.resolve({ ...staged, mime: file.mime, bytes: file.bytes.length }),
+    ),
+    stageGenerated: vi.fn(() => Promise.resolve({ ...staged, source: "generated" })),
+    stageLogos: vi.fn(() => Promise.resolve([{ ...staged, source: "found" }])),
+    image: vi.fn((id: string) =>
+      Promise.resolve(id === staged.id ? { bytes: Buffer.from("PNG!"), mime: "image/png", etag: `"${id}"` } : null),
+    ),
+  };
   const app = createDashboardApp({
     portfolio: portfolioService as unknown as PortfolioService,
     claims: claims as unknown as ClaimService,
@@ -228,6 +275,8 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     bots: bots as unknown as BotService,
     images: images as unknown as TokenImageProxy,
     spend,
+    tweets,
+    deploy: deploy as unknown as DeployApi,
     settings: { stateDir: dir, seeds, envLive: opts.envLive ?? false, canGenerate: true },
     rules: { file: rulesFile, pairs },
     refreshFees,
@@ -236,8 +285,65 @@ function build(opts: { envLive?: boolean; here?: boolean; imagesDown?: boolean }
     allowedOrigins: ["http://127.0.0.1:4780"],
     log: log as never,
   });
-  return { app, claims, swaps, refreshFees, portfolioService, bots, images, dir, rulesFile, spend };
+  return {
+    app,
+    claims,
+    swaps,
+    refreshFees,
+    portfolioService,
+    bots,
+    images,
+    tweets,
+    deploy,
+    staged,
+    dir,
+    rulesFile,
+    spend,
+  };
 }
+
+const pendingDeploy: DeployRecord = {
+  id: "d1",
+  tweetId: "2103989443711598610",
+  tweetUrl: "https://x.com/toly/status/2103989443711598610",
+  handle: "toly",
+  name: "Kant Explain",
+  ticker: "KANT",
+  pairSymbol: "TSLA",
+  numeraire: "0x322F0929c4625eD5bAd873c95208D54E1c003b2d",
+  image: { id: "11111111-1111-4111-8111-111111111111", source: "upload", borrowed: null },
+  website: null,
+  description: "d",
+  dryRun: true,
+  status: "pending",
+  step: "prepare",
+  startedAt: "now",
+  finishedAt: null,
+  imageCid: "imgcid",
+  metadataCid: null,
+  txHash: null,
+  tokenAddress: null,
+  gasWei: null,
+  error: null,
+};
+
+const tweetView: TweetView = {
+  version: 2,
+  id: "2103989443711598610",
+  url: "https://x.com/toly/status/2103989443711598610",
+  text: "They Kant explain it",
+  authorName: "toly",
+  authorHandle: "toly",
+  avatarUrl: null,
+  verified: true,
+  mediaUrls: [],
+  kind: "quote",
+  createdAt: "2026-09-26T23:25:48.000Z",
+  stats: { likes: 24, replies: 2, retweets: null },
+  replyTo: null,
+  parent: null,
+  fetchedAt: "now",
+};
 
 const guarded = { "X-Requested-With": REQUEST_HEADER_VALUE };
 const json = { ...guarded, "Content-Type": "application/json" };
@@ -254,6 +360,115 @@ describe("dashboard API", () => {
     const res = await app.request("/api/portfolio?fresh=1");
     expect(res.status).toBe(200);
     expect(((await res.json()) as Portfolio).summary.wallet).toBe(WALLET);
+  });
+
+  it("serves a post by id, and says when X will not serve it or the id is not one", async () => {
+    const { app, tweets } = build();
+    const ok = await app.request("/api/tweets/2103989443711598610");
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as TweetView).stats).toEqual({ likes: 24, replies: 2, retweets: null });
+    const gone = await app.request("/api/tweets/1");
+    expect(gone.status).toBe(404);
+    expect(((await gone.json()) as ApiError).code).toBe("tweet_unavailable");
+    const bad = await app.request("/api/tweets/not-an-id");
+    expect(bad.status).toBe(400);
+    expect(tweets.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a manual deploy, polls it, and passes a pending one back with the refusal", async () => {
+    const { app, deploy } = build();
+    const body = {
+      tweetId: "2103989443711598610",
+      name: "Pink Truck",
+      ticker: "pink",
+      pair: "TSLA",
+      imageId: "11111111-1111-4111-8111-111111111111",
+      website: "https://pink.example",
+    };
+    const started = await app.request("/api/deploy", { method: "POST", headers: json, body: JSON.stringify(body) });
+    expect(started.status).toBe(202);
+    expect(((await started.json()) as { deploy: DeployRecord }).deploy).toMatchObject({ id: "d2", ticker: "pink" });
+    expect(deploy.start).toHaveBeenCalledWith(body);
+
+    const polled = await app.request("/api/deploy/d1");
+    expect(polled.status).toBe(200);
+    expect(((await polled.json()) as DeployRecord).step).toBe("prepare");
+    expect((await app.request("/api/deploy/nope")).status).toBe(404);
+    expect(((await (await app.request("/api/deploy")).json()) as DeployRecord[]).map((d) => d.id)).toEqual(["d1"]);
+
+    const again = await app.request("/api/deploy", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ ...body, ticker: "KANT" }),
+    });
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as ApiError).deploy?.id).toBe("d1");
+
+    const bad = await app.request("/api/deploy", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ ...body, imageId: "not-a-uuid", name: "" }),
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as ApiError).code).toBe("invalid_deploy");
+    expect((await app.request("/api/deploy", { method: "POST", body: JSON.stringify(body) })).status).toBe(403);
+  });
+
+  it("checks tickers, asks for ideas, and stages pictures from a URL, an upload, the model and gmgn", async () => {
+    const { app, deploy, staged } = build();
+    const check = await app.request("/api/deploy/ticker/taken");
+    expect(((await check.json()) as { available: boolean }).available).toBe(false);
+
+    const ideas = await app.request("/api/deploy/ideas", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ tweetId: "2103989443711598610", pair: "OPENAIx1L" }),
+    });
+    expect(ideas.status).toBe(200);
+    expect(deploy.ideas).toHaveBeenCalledWith("2103989443711598610", "OPENAIx1L");
+
+    const fromUrl = await app.request("/api/deploy/images/url", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ url: "https://pbs.twimg.com/media/one.jpg", source: "tweet" }),
+    });
+    expect(((await fromUrl.json()) as StagedImage).source).toBe("tweet");
+    expect(deploy.stageUrl).toHaveBeenCalledWith("https://pbs.twimg.com/media/one.jpg", "tweet");
+
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([1, 2, 3, 4])], "logo.png", { type: "image/png" }));
+    const uploaded = await app.request("/api/deploy/images/upload", { method: "POST", headers: guarded, body: form });
+    expect(uploaded.status).toBe(200);
+    expect((await uploaded.json()) as StagedImage).toMatchObject({ mime: "image/png", bytes: 4 });
+    const noFile = await app.request("/api/deploy/images/upload", {
+      method: "POST",
+      headers: guarded,
+      body: new FormData(),
+    });
+    expect(noFile.status).toBe(400);
+
+    const generated = await app.request("/api/deploy/images/generate", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ tweetId: "2103989443711598610", scene: "a truck", pair: "TSLA" }),
+    });
+    expect(((await generated.json()) as StagedImage).source).toBe("generated");
+    const logos = await app.request("/api/deploy/images/logos", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ tweetId: "2103989443711598610", name: "Pink Truck", ticker: "PINK" }),
+    });
+    expect(((await logos.json()) as StagedImage[]).map((s) => s.source)).toEqual(["found"]);
+
+    const image = await app.request(`/api/deploy/images/${staged.id}`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/png");
+    expect(await image.text()).toBe("PNG!");
+    const cached = await app.request(`/api/deploy/images/${staged.id}`, {
+      headers: { "if-none-match": `"${staged.id}"` },
+    });
+    expect(cached.status).toBe(304);
+    expect((await app.request("/api/deploy/images/22222222-2222-4222-8222-222222222222")).status).toBe(404);
   });
 
   it("serves the API-credit ledger for a range and refuses an unknown range", async () => {

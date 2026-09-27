@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import type { FeedTweet, TweetContent, TweetKind } from "../../../src/dashboard/types.js";
+import type { FeedParent, NestedTweetView, TweetContent, TweetKind, TweetStats } from "../../../src/dashboard/types.js";
 import { useNow } from "../hooks/useNow.js";
-import { formatDate, timeAgo } from "../lib/format.js";
-import { XIcon } from "./Icons.js";
+import { useTweetDetail } from "../hooks/useTweetDetail.js";
+import { formatCount, formatDate, timeAgo } from "../lib/format.js";
+import { ExternalIcon, HeartIcon, ReplyIcon, RepostIcon, VerifiedIcon, XIcon } from "./Icons.js";
 
 /** Short label for a tweet's kind; empty for an original post, which needs none. */
 export const KIND_COPY: Record<TweetKind, string> = {
@@ -33,6 +34,85 @@ export function TweetAvatar({ tweet, size = "md" }: AvatarProps) {
   );
 }
 
+/** Up to four pictures; one that fails to load (expired media, a blocked host) is left out rather than shown broken. */
+function MediaGrid({ urls }: { urls: string[] }) {
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const media = urls.filter((src) => !failed.includes(src)).slice(0, 4);
+  if (media.length === 0) return null;
+  return (
+    <div className={`tweet-card__media tweet-card__media--${media.length}`}>
+      {media.map((src) => (
+        <img
+          key={src}
+          src={src}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed((f) => (f.includes(src) ? f : [...f, src]))}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Replies, reposts and likes; a count X never gave is left out, and a row with nothing to say is not shown. */
+function StatsRow({ stats, className }: { stats: TweetStats | null | undefined; className?: string }) {
+  if (!stats || (stats.replies === null && stats.retweets === null && stats.likes === null)) return null;
+  const items: { icon: ReactNode; value: number; title: string }[] = [];
+  if (stats.replies !== null) items.push({ icon: <ReplyIcon />, value: stats.replies, title: "Replies" });
+  if (stats.retweets !== null) items.push({ icon: <RepostIcon />, value: stats.retweets, title: "Reposts" });
+  if (stats.likes !== null) items.push({ icon: <HeartIcon />, value: stats.likes, title: "Likes" });
+  return (
+    <ul className={`tweet-card__stats${className ? ` ${className}` : ""}`} aria-label="Engagement">
+      {items.map((i) => (
+        <li key={i.title} title={i.title}>
+          {i.icon}
+          <span className="mono">{formatCount(i.value)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The name with the blue check when the account has one. */
+function Author({ name, verified }: { name: string; verified: boolean }) {
+  return (
+    <>
+      <span className="tweet-card__author">{name}</span>
+      {verified && <VerifiedIcon className="tweet-card__verified" aria-label="Verified" role="img" />}
+    </>
+  );
+}
+
+/** The post a reply answers or a quote wraps, nested in the card the way X shows it. */
+type ParentContent = FeedParent | NestedTweetView;
+
+function ParentCard({ parent, now }: { parent: ParentContent; now: number }) {
+  const stats = "stats" in parent ? parent.stats : null;
+  return (
+    <article className="tweet-card__parent">
+      <header className="tweet-card__parent-head">
+        <TweetAvatar tweet={parent} size="sm" />
+        <span className="tweet-card__parent-who">
+          <Author name={parent.authorName} verified={parent.verified} />
+          <span className="tweet-card__handle">
+            @{parent.authorHandle}
+            {parent.createdAt ? ` · ${timeAgo(parent.createdAt, now)}` : ""}
+          </span>
+        </span>
+      </header>
+      {parent.text ? (
+        <p className="tweet-card__parent-text">{parent.text}</p>
+      ) : (
+        parent.mediaUrls.length === 0 && (
+          <p className="tweet-card__parent-text tweet-card__text--muted">(text not fetched)</p>
+        )
+      )}
+      <MediaGrid urls={parent.mediaUrls} />
+      <StatsRow stats={stats} className="tweet-card__stats--sm" />
+    </article>
+  );
+}
+
 export interface TweetPreviewProps {
   /** The tweet's content, or null when X would not serve it (deleted, protected, not fetched yet). */
   tweet: TweetContent | null;
@@ -41,18 +121,26 @@ export interface TweetPreviewProps {
   /** When it was posted: shown as a ticking age next to the handle and as the full date in the footer. */
   postedAt?: string | null | undefined;
   kind?: TweetKind | undefined;
-  /** The post a reply answers or a quote wraps; its text is shown as a quote block when known. */
-  parent?: FeedTweet["parent"] | undefined;
+  /** The post a reply answers or a quote wraps, as far as the source knew it. */
+  parent?: ParentContent | null | undefined;
+  /** How j7tracker labels the account, shown where X would show the bio. */
+  label?: string | null | undefined;
+  stats?: TweetStats | null | undefined;
+  /**
+   * When set, the post is fetched in full from the dashboard on open (X's counts, the blue check, the quoted or
+   * answered post with its pictures) and laid over what the feed knew.
+   */
+  detailId?: string | null | undefined;
   /** Extra content under the tweet, such as what the bot made of it. */
   children?: ReactNode;
 }
 
-function contextLine(kind: TweetKind | undefined, parent: FeedTweet["parent"] | undefined): string | null {
+function contextLine(kind: TweetKind | undefined, handle: string | undefined): string | null {
   switch (kind) {
     case "reply":
-      return parent ? `Replying to @${parent.authorHandle}` : "Reply";
+      return handle ? `Replying to @${handle}` : "Reply";
     case "quote":
-      return parent ? `Quoting @${parent.authorHandle}` : "Quote post";
+      return handle ? `Quoting @${handle}` : "Quote post";
     case "retweet":
       return "Repost";
     case "external":
@@ -63,53 +151,76 @@ function contextLine(kind: TweetKind | undefined, parent: FeedTweet["parent"] | 
 }
 
 /**
- * A tweet as a card: author with picture, what it answers or quotes, the text, up to four pictures, and the link.
+ * A tweet as a card: author with picture and blue check, the account's label, what it answers or quotes (as a
+ * nested post with its own pictures and counts), the text, up to four pictures, its counts, and the link.
  * Used inside the hover preview on token cards and feed rows; it does not position itself.
  */
-export function TweetPreview({ tweet, url, postedAt, kind, parent, children }: TweetPreviewProps) {
+export function TweetPreview({
+  tweet,
+  url,
+  postedAt,
+  kind,
+  parent,
+  label,
+  stats,
+  detailId,
+  children,
+}: TweetPreviewProps) {
   const now = useNow();
-  /** Pictures that failed to load (expired media, a blocked host) are left out rather than shown broken. */
-  const [failed, setFailed] = useState<readonly string[]>([]);
+  const detail = useTweetDetail(detailId ?? null).tweet;
+  // What the feed delivered is shown at once; X's fuller record takes over field by field as it arrives.
+  const content = tweet ?? detail;
   const shortUrl = url.replace(/^https?:\/\/(www\.)?/, "");
-  const context = contextLine(kind, parent);
-  const media = tweet ? tweet.mediaUrls.filter((src) => !failed.includes(src)).slice(0, 4) : [];
+  const shownKind = kind ?? detail?.kind;
+  const shownParent = detail?.parent ?? parent ?? null;
+  const parentHandle = shownParent?.authorHandle ?? detail?.replyTo?.handle;
+  const context = contextLine(shownKind, parentHandle);
+  const posted = postedAt ?? detail?.createdAt ?? null;
+  const shownStats = detail?.stats ?? stats ?? null;
+  const verified = detail?.verified ?? content?.verified ?? false;
   return (
     <article className="tweet-card">
-      {tweet ? (
+      {content ? (
         <>
           <header className="tweet-card__head">
-            <TweetAvatar tweet={tweet} />
+            <TweetAvatar tweet={content} />
             <span className="tweet-card__who">
-              <span className="tweet-card__author">{tweet.authorName}</span>
+              <span className="tweet-card__name">
+                <Author name={content.authorName} verified={verified} />
+              </span>
               <span className="tweet-card__handle">
-                @{tweet.authorHandle}
-                {postedAt ? ` · ${timeAgo(postedAt, now)}` : ""}
+                @{content.authorHandle}
+                {posted ? ` · ${timeAgo(posted, now)}` : ""}
               </span>
             </span>
-            <XIcon className="tweet-card__x" />
+            <a
+              className="tweet-card__open"
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open on X"
+              aria-label="Open on X"
+            >
+              <XIcon className="tweet-card__x" />
+              <ExternalIcon />
+            </a>
           </header>
+          {label && <p className="tweet-card__label">{label}</p>}
           {context && <p className="tweet-card__context">{context}</p>}
-          <p className="tweet-card__text">{tweet.text || <span className="tweet-card__text--muted">(no text)</span>}</p>
-          {media.length > 0 && (
-            <div className={`tweet-card__media tweet-card__media--${media.length}`}>
-              {media.map((src) => (
-                <img
-                  key={src}
-                  src={src}
-                  alt=""
-                  loading="lazy"
-                  onError={() => setFailed((f) => (f.includes(src) ? f : [...f, src]))}
-                />
-              ))}
+          <p className="tweet-card__text">
+            {content.text || <span className="tweet-card__text--muted">(no text)</span>}
+          </p>
+          <MediaGrid urls={content.mediaUrls} />
+          {shownParent && <ParentCard parent={shownParent} now={now} />}
+          {(posted || shownStats) && (
+            <div className="tweet-card__meta">
+              {posted && (
+                <time className="tweet-card__time" dateTime={posted}>
+                  {formatDate(posted)}
+                </time>
+              )}
+              <StatsRow stats={shownStats} />
             </div>
-          )}
-          {parent?.text && (
-            <blockquote className="tweet-card__quote">
-              <span className="tweet-card__quote-who">
-                {parent.authorName} <span className="tweet-card__handle">@{parent.authorHandle}</span>
-              </span>
-              <span className="tweet-card__quote-text">{parent.text}</span>
-            </blockquote>
           )}
         </>
       ) : (
@@ -120,11 +231,6 @@ export function TweetPreview({ tweet, url, postedAt, kind, parent, children }: T
       {children}
       <footer className="tweet-card__foot">
         <span className="tweet-card__url">{shortUrl}</span>
-        {postedAt && (
-          <time className="tweet-card__time" dateTime={postedAt}>
-            {formatDate(postedAt)}
-          </time>
-        )}
       </footer>
     </article>
   );

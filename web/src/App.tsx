@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { estimateLaunch } from "../../src/config/pricing.js";
-import type { ClaimRecord } from "../../src/dashboard/types.js";
+import type { ClaimRecord, FeedTweet } from "../../src/dashboard/types.js";
 import { api } from "./api/client.js";
 import { BotPanel } from "./components/BotPanel.js";
 import { BottomNav } from "./components/BottomNav.js";
@@ -19,6 +19,7 @@ import { SortControl } from "./components/SortControl.js";
 import { SummaryStats } from "./components/SummaryStats.js";
 import { SwapHistory } from "./components/SwapHistory.js";
 import { TokenCard } from "./components/TokenCard.js";
+import { TokenDeploy } from "./components/TokenDeploy.js";
 import { TopBar } from "./components/TopBar.js";
 import { useBot } from "./hooks/useBot.js";
 import { useMediaQuery } from "./hooks/useMediaQuery.js";
@@ -78,7 +79,7 @@ function SkeletonCards() {
   );
 }
 
-type Dialog = "settings" | "help" | null;
+type Dialog = { kind: "settings" } | { kind: "help" } | { kind: "deploy"; tweet: FeedTweet } | null;
 
 export function App() {
   const { data, error, loading, refreshing, updatedAt, refresh } = usePortfolio();
@@ -96,8 +97,11 @@ export function App() {
   const [claimAllOpen, setClaimAllOpen] = useState(false);
   const closeClaimAll = useCallback(() => setClaimAllOpen(false), []);
   const closeDialog = useCallback(() => setDialog(null), []);
-  const openSettings = useCallback(() => setDialog("settings"), []);
-  const openHelp = useCallback(() => setDialog("help"), []);
+  const openSettings = useCallback(() => setDialog({ kind: "settings" }), []);
+  const openHelp = useCallback(() => setDialog({ kind: "help" }), []);
+  const openDeploy = useCallback((tweet: FeedTweet) => setDialog({ kind: "deploy", tweet }), []);
+  // A confirmed manual launch is on chain; the portfolio's chain scan picks it up on the next read.
+  const onDeployed = useCallback(() => void refresh(), [refresh]);
 
   // What the bottom bar picked, and what that means on this screen: desktop shows the three panels together, a
   // phone shows one of them at a time.
@@ -192,6 +196,7 @@ export function App() {
             bot={bot}
             estimate={settings.view ? estimateLaunch(settings.view.settings, rulesCostInput(rules.view)) : null}
             hidden={quadHidden("bot")}
+            onDeploy={openDeploy}
           />
           <Panel
             title="Summary"
@@ -280,7 +285,7 @@ export function App() {
           onClose={closeConvert}
         />
       )}
-      {dialog === "settings" && (
+      {dialog?.kind === "settings" && (
         <Modal
           title="Settings"
           intro={settingsHint ? <p className="modal__intro">{settingsHint}</p> : undefined}
@@ -289,10 +294,24 @@ export function App() {
           <SettingsPanel settings={settings} rules={rules.view} here={here} />
         </Modal>
       )}
-      {dialog === "help" && (
+      {dialog?.kind === "help" && (
         <Modal title="How a coin is made" onClose={closeDialog}>
           <HowItWorks settings={settings.view} rules={rules.view} here={here} />
         </Modal>
+      )}
+      {dialog?.kind === "deploy" && (
+        <TokenDeploy
+          key={dialog.tweet.id}
+          tweet={dialog.tweet}
+          pairs={rules.view?.pairs ?? null}
+          live={settings.view?.env.live ?? false}
+          canGenerate={settings.view?.env.canGenerate ?? false}
+          botLive={here?.effectiveMode === "live" && !here.stale}
+          summary={data?.summary ?? null}
+          explorerBase={EXPLORER}
+          onClose={closeDialog}
+          onDeployed={onDeployed}
+        />
       )}
     </div>
   );

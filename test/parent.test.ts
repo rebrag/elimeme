@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,11 @@ import {
 } from "../src/feed/parent.js";
 
 const log = pino({ level: "silent" });
+
+/** A payload captured from the embed endpoint on 2026-09-26. */
+function fixture(name: string): unknown {
+  return JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+}
 
 const sample = {
   __typename: "Tweet",
@@ -42,10 +48,66 @@ describe("syndication lookup", () => {
       authorHandle: "tyleralterman",
       authorName: "Tyler",
       avatarUrl: "https://pbs.twimg.com/profile_images/1/tyler_normal.jpg",
+      verified: false,
       createdAt: "2026-09-19T21:55:00.000Z",
       text: "Maybe I will finally become a game designer",
       mediaUrls: ["https://pbs.twimg.com/media/one.jpg"],
+      stats: { likes: null, replies: null, retweets: null },
+      kind: "original",
+      replyTo: null,
+      parent: null,
     });
+  });
+
+  it("keeps the counts, the blue check and the quoted post of a quote tweet", () => {
+    const quote = parseSyndicationTweet(fixture("syndication-quote.json"));
+    expect(quote).toMatchObject({
+      id: "2103989443711598610",
+      authorHandle: "toly",
+      verified: true,
+      kind: "quote",
+      replyTo: null,
+      // The top-level post never says how often it was reposted.
+      stats: { likes: 24, replies: 2, retweets: null },
+    });
+    expect(quote?.parent).toEqual({
+      id: "2103677990769230004",
+      url: "https://x.com/0xtib3rius/status/2103677990769230004",
+      authorHandle: "0xtib3rius",
+      authorName: "Tib3rius",
+      avatarUrl: "https://pbs.twimg.com/profile_images/2056076060127592448/rK26Qg-K_normal.jpg",
+      verified: true,
+      createdAt: "2026-09-26T02:48:12.000Z",
+      text: "Can someone explain how an LLM can be mistreated or oppressed please.",
+      mediaUrls: [],
+      stats: { likes: 390, replies: 84, retweets: 25 },
+    });
+  });
+
+  it("keeps who a reply answers and the answered post", () => {
+    const reply = parseSyndicationTweet(fixture("syndication-reply.json"));
+    expect(reply).toMatchObject({
+      authorHandle: "benjamindekr",
+      kind: "reply",
+      replyTo: { handle: "thebasedcapital", id: "2103988643324887233" },
+    });
+    expect(reply?.parent).toMatchObject({
+      id: "2103988643324887233",
+      authorHandle: "thebasedcapital",
+      authorName: "basedcapital",
+      verified: true,
+      stats: { likes: 2, replies: 1, retweets: 0 },
+    });
+  });
+
+  it("still calls it a reply when the answered post is gone, and a nested tombstone is no parent", () => {
+    const reply = parseSyndicationTweet({
+      ...sample,
+      in_reply_to_screen_name: "Someone",
+      in_reply_to_status_id_str: "5",
+      parent: { __typename: "TweetTombstone" },
+    });
+    expect(reply).toMatchObject({ kind: "reply", replyTo: { handle: "someone", id: "5" }, parent: null });
   });
 
   it("treats tombstones and garbage as not found", () => {

@@ -71,6 +71,12 @@ function avatarOf(author: Rec | undefined): string | undefined {
   return url && isImageUrl(url) ? url : undefined;
 }
 
+/** The blue check as the payload states it; undefined when it says nothing either way. */
+function verifiedOf(obj: Rec | undefined): boolean | undefined {
+  const v = obj?.["verified"];
+  return typeof v === "boolean" ? v : undefined;
+}
+
 function j7Kind(obj: Rec): TweetKind {
   const type = str(obj["type"])?.toUpperCase();
   if (type === "EXTERNAL") return "external";
@@ -102,6 +108,7 @@ function j7Parent(obj: Rec, kind: TweetKind): ParentTweet | undefined {
     authorHandle,
     authorName: pickStr(p, ["name"]) ?? (author ? pickStr(author, ["name"]) : undefined) ?? handle,
     avatarUrl: avatarOf(author) ?? avatarOf(p),
+    verified: verifiedOf(author) ?? verifiedOf(p),
     text: str(p["text"]) ?? "",
     mediaUrls: j7Media(p),
   };
@@ -123,6 +130,8 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     authorHandle: cleanHandle,
     authorName: pickStr(author, ["name"]) ?? handle,
     avatarUrl: avatarOf(author),
+    verified: verifiedOf(author),
+    label: str(obj["label"]),
     text,
     mediaUrls: j7Media(obj),
     kind,
@@ -221,6 +230,7 @@ function normalizeGeneric(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     authorHandle: cleanHandle,
     authorName,
     avatarUrl: avatarOf(userRec) ?? avatarOf(obj),
+    verified: verifiedOf(userRec),
     text,
     mediaUrls: collectMediaGeneric(obj),
     kind: inferKindGeneric(obj, text),

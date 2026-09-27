@@ -663,29 +663,6 @@ body {
   max-height: none;
 }
 
-.tweet-card__quote {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-.tweet-card__quote-who {
-  font-weight: 600;
-}
-
-.tweet-card__quote-text {
-  overflow-wrap: anywhere;
-  max-height: 80px;
-  overflow: hidden;
-  color: var(--muted);
-}
-
 .tweet-card__verdict {
   display: flex;
   flex-direction: column;
@@ -733,10 +710,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.tweet-card__time {
-  flex: none;
 }
 
 @keyframes tip-in {
@@ -3121,4 +3094,540 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
+}
+
+/* Tweet preview: the blue check, the account label, the nested post and the counts */
+
+.tweet-card__name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tweet-card__verified {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: #1d9bf0;
+}
+
+.tweet-card__open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.tweet-card__open:hover,
+.tweet-card__open:focus-visible {
+  color: var(--text);
+}
+
+.tweet-card__open svg:last-child {
+  width: 13px;
+  height: 13px;
+}
+
+.tweet-card__label {
+  margin-top: -4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tweet-card__parent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.tweet-card__parent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tweet-card__parent-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 5px;
+  line-height: 1.3;
+}
+
+.tweet-card__parent-who .tweet-card__author {
+  font-size: 12.5px;
+}
+
+.tweet-card__parent-text {
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow: hidden;
+}
+
+.tweet-card__parent .tweet-card__media--1 img {
+  max-height: 140px;
+}
+
+.tweet-card__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tweet-card__stats {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tweet-card__stats li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tweet-card__stats svg {
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+
+.tweet-card__stats--sm {
+  font-size: 11px;
+  gap: 12px;
+}
+
+/* Feed rows: the deploy button sits beside the link, shown when the row is hovered or focused */
+
+.feed__row {
+  display: flex;
+  align-items: stretch;
+}
+
+.feed__link {
+  flex: 1;
+}
+
+.feed__deploy {
+  flex: none;
+  align-self: center;
+  margin-right: 4px;
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.feed__row:hover .feed__deploy,
+.feed__row:focus-within .feed__deploy,
+.feed__deploy:focus-visible {
+  opacity: 1;
+}
+
+.feed__deploy:hover {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+}
+
+@media (hover: none) {
+  .feed__deploy {
+    opacity: 1;
+  }
+}
+
+/* Token Deploy */
+
+.modal__dialog.deploy {
+  width: min(720px, 100%);
+}
+
+.deploy__post {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: none;
+}
+
+.deploy__post-who {
+  flex: none;
+  color: var(--text);
+}
+
+.deploy__post-who b {
+  font-weight: 600;
+}
+
+.deploy__post-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deploy__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.deploy__wallet {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.deploy__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.deploy__label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.deploy__label-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.deploy__counter {
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.deploy__counter--over {
+  color: var(--down);
+}
+
+.deploy__avail {
+  gap: 3px;
+}
+
+.deploy__avail svg {
+  width: 11px;
+  height: 11px;
+}
+
+.deploy__avail--ok {
+  color: var(--accent-text);
+  background: var(--accent-dim);
+  border-color: transparent;
+}
+
+.deploy__avail--bad {
+  color: var(--down);
+  background: var(--down-dim);
+  border-color: transparent;
+}
+
+.deploy__avail--checking {
+  color: var(--muted);
+}
+
+.deploy__ticker {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.deploy__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.deploy__chips .chip {
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.deploy__chips .chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.deploy__candidates {
+  max-width: 280px;
+}
+
+.deploy__suggestions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.deploy__view {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.deploy__view:hover {
+  color: var(--text);
+}
+
+.deploy__view svg {
+  width: 12px;
+  height: 12px;
+}
+
+.deploy__readonly {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.deploy__readonly svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.deploy__images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 72px);
+  gap: 6px;
+}
+
+.deploy__thumb {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+  cursor: pointer;
+  color: var(--muted);
+  transition:
+    border-color 150ms ease,
+    outline-color 150ms ease;
+}
+
+.deploy__thumb:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.deploy__thumb:disabled {
+  cursor: wait;
+}
+
+.deploy__thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.deploy__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.deploy__thumb--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.deploy__thumb--add {
+  border-style: dashed;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.deploy__thumb-tag {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  padding: 1px 5px;
+  border-top-right-radius: 5px;
+  background: rgba(4, 7, 11, 0.75);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  text-transform: uppercase;
+}
+
+.deploy__thumb-busy {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+}
+
+.deploy__image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.deploy__url {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.deploy__url .input {
+  flex: 1;
+}
+
+.deploy__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deploy__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.deploy__step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--faint);
+}
+
+.deploy__step svg {
+  width: 13px;
+  height: 13px;
+}
+
+.deploy__step--done {
+  color: var(--accent-text);
+}
+
+.deploy__step--active {
+  color: var(--text);
+}
+
+.deploy__step--failed {
+  color: var(--down);
+}
+
+.deploy__step-dot {
+  width: 13px;
+  height: 13px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.deploy__step-dot::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.deploy__result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.deploy__result a {
+  color: inherit;
+}
+
+.deploy__result svg {
+  width: 12px;
+  height: 12px;
+  vertical-align: -2px;
+}
+
+.deploy__foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.deploy__foot-hint {
+  font-size: 11.5px;
+}
+
+@media (max-width: 640px) {
+  .deploy__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .deploy__post-who {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

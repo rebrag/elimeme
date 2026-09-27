@@ -2,6 +2,9 @@ import type {
   ApiError,
   BotOverview,
   ClaimRecord,
+  DeployIdeas,
+  DeployRecord,
+  DeployRequest,
   FeesView,
   InstanceView,
   Portfolio,
@@ -11,10 +14,13 @@ import type {
   SettingsView,
   SpendRange,
   SpendView,
+  StagedImage,
   SwapQuoteView,
   SwapRecord,
   SwapRequest,
+  TickerCheck,
   TokenView,
+  TweetView,
 } from "../../../src/dashboard/types.js";
 
 /** Marks requests as coming from this page; the server refuses mutations without it. */
@@ -29,6 +35,7 @@ export class ApiClientError extends Error {
     readonly claim?: ClaimRecord,
     readonly swap?: SwapRecord,
     readonly logTail?: string[],
+    readonly deploy?: DeployRecord,
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -53,6 +60,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       err.claim,
       err.swap,
       err.logTail,
+      err.deploy,
     );
   }
   return body as T;
@@ -84,6 +92,30 @@ export const api = {
 
   spend: (range: SpendRange, signal?: AbortSignal) =>
     request<SpendView>(`/api/spend?range=${range}`, signal ? { signal } : {}),
+
+  /** A post in full (counts, blue check, the quoted or answered post); 404 when X will not serve it. */
+  tweet: (id: string, signal?: AbortSignal) => request<TweetView>(`/api/tweets/${id}`, signal ? { signal } : {}),
+
+  // Manual deploys.
+  deploys: () => request<DeployRecord[]>("/api/deploy"),
+  deployStatus: (id: string) => request<DeployRecord>(`/api/deploy/${id}`),
+  startDeploy: (body: DeployRequest) => postJson<{ deploy: DeployRecord }>("/api/deploy", body),
+  checkTicker: (ticker: string, signal?: AbortSignal) =>
+    request<TickerCheck>(`/api/deploy/ticker/${encodeURIComponent(ticker)}`, signal ? { signal } : {}),
+  deployIdeas: (tweetId: string, pair?: string) =>
+    postJson<DeployIdeas>("/api/deploy/ideas", pair === undefined ? { tweetId } : { tweetId, pair }),
+  stageImageUrl: (url: string, source: "tweet" | "parent" | "avatar" | "url") =>
+    postJson<StagedImage>("/api/deploy/images/url", { url, source }),
+  uploadImage: (file: File) => {
+    // No content type of our own: the browser sets the multipart boundary.
+    const form = new FormData();
+    form.append("file", file);
+    return request<StagedImage>("/api/deploy/images/upload", { method: "POST", body: form });
+  },
+  generateImage: (tweetId: string, scene: string, pair: string) =>
+    postJson<StagedImage>("/api/deploy/images/generate", { tweetId, scene, pair }),
+  findLogos: (tweetId: string, name: string, ticker: string) =>
+    postJson<StagedImage[]>("/api/deploy/images/logos", { tweetId, name, ticker }),
 
   // The bot process, its settings, and its rules.
   bot: (signal?: AbortSignal) => request<BotOverview>("/api/bot", signal ? { signal } : {}),

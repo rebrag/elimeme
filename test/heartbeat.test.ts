@@ -138,13 +138,18 @@ describe("heartbeat", () => {
     status.tweetSeen(
       tweet("1", {
         kind: "reply",
+        verified: true,
+        label: "Crypto trader / KOL",
         parent: {
           id: "0",
           url: "https://x.com/bob/status/0",
           authorHandle: "bob",
           authorName: "Bob",
+          avatarUrl: "https://pbs.twimg.com/profile_images/2/b.jpg",
+          verified: true,
+          createdAt: "2026-09-19T09:50:00.000Z",
           text: "",
-          mediaUrls: [],
+          mediaUrls: ["https://pbs.twimg.com/media/b1.jpg", "b2", "b3", "b4", "b5"],
         },
       }),
     );
@@ -163,14 +168,28 @@ describe("heartbeat", () => {
       createdAt: "2026-09-19T09:59:00.000Z",
       receivedAt: "2026-09-19T09:59:01.000Z",
       avatarUrl: "https://pbs.twimg.com/profile_images/1/a.jpg",
+      verified: false,
+      label: null,
     });
     expect(snap.recentTweets[1]).toMatchObject({
       id: "1",
       kind: "reply",
+      verified: true,
+      label: "Crypto trader / KOL",
       rule: "replies",
       outcome: "skipped",
       detail: "author cooldown",
-      parent: { url: "https://x.com/bob/status/0", authorHandle: "bob", authorName: "Bob", text: "" },
+      parent: {
+        id: "0",
+        url: "https://x.com/bob/status/0",
+        authorHandle: "bob",
+        authorName: "Bob",
+        avatarUrl: "https://pbs.twimg.com/profile_images/2/b.jpg",
+        verified: true,
+        createdAt: "2026-09-19T09:50:00.000Z",
+        text: "",
+        mediaUrls: ["https://pbs.twimg.com/media/b1.jpg", "b2", "b3", "b4"],
+      },
     });
     expect(snap.feed.lastTweetAt).toBe("2026-09-19T10:00:00.000Z");
   });
