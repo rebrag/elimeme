@@ -1,11 +1,28 @@
 /** "external" = non-Twitter items j7tracker mixes into the feed (e.g. Instagram posts); never launchable. */
 export type TweetKind = "original" | "reply" | "retweet" | "quote" | "external";
 
-/** Engagement counts, each null when the source did not carry it. */
+/** Engagement counts, each null when the source did not carry it (X's embed endpoint never says the views). */
 export interface TweetStats {
   likes: number | null;
   replies: number | null;
   retweets: number | null;
+  views: number | null;
+}
+
+/** An X account as a profile lookup last saw it; each field null when the source did not say. */
+export interface AuthorProfile {
+  followers: number | null;
+  /** When the account was created (ISO). */
+  joinedAt: string | null;
+}
+
+/** The account whose post a repost repeats, as far as the feed described it. */
+export interface TweetAuthor {
+  /** Handle without the @. Lower-cased. */
+  handle: string;
+  name: string;
+  avatarUrl?: string | undefined;
+  verified?: boolean | undefined;
 }
 
 /** The post a reply answers or a quote tweet wraps. */
@@ -52,11 +69,20 @@ export interface TweetEvent {
   verified?: boolean | undefined;
   /** How j7tracker labels the account, such as "Crypto trader / KOL"; the feed's stand-in for a bio. */
   label?: string | undefined;
+  /** The author's follower count as the feed reported it with the tweet. */
+  followers?: number | undefined;
+  /** When the author's account was created (ISO); the feed says so for a few accounts only. */
+  joinedAt?: string | undefined;
   text: string;
   mediaUrls: string[];
   kind: TweetKind;
   /** Set for replies and quotes when the feed identifies the parent post. */
   parent?: ParentTweet | undefined;
+  /**
+   * For a retweet: who wrote the post. The feed names the account that reposted it as the author (rules match on
+   * that account), while the id, the text and the pictures are the original post's.
+   */
+  originalAuthor?: TweetAuthor | undefined;
   createdAt: Date;
   /** Wall-clock time when the feed delivered it; used for latency reporting. */
   receivedAt: Date;

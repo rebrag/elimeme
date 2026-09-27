@@ -68,7 +68,10 @@ function FeedRow({ tweet: t, now, onDeploy }: { tweet: FeedTweet; now: number; o
         postedAt={t.createdAt}
         kind={t.kind}
         parent={t.parent}
+        originalAuthor={t.originalAuthor}
         label={t.label}
+        followers={t.followers}
+        joinedAt={t.joinedAt}
         detailId={t.kind === "external" ? null : t.id}
         extra={<Verdict tweet={t} />}
       >

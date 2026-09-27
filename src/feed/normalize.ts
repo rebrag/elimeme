@@ -1,12 +1,14 @@
-import type { ParentTweet, TweetEvent, TweetKind } from "./types.js";
+import type { ParentTweet, TweetAuthor, TweetEvent, TweetKind, TweetStats } from "./types.js";
 
 /**
  * Normalizes j7tracker socket payloads (event "tweet" and the "initialTweets" backlog).
  *
  * Confirmed schema (captured Sept 2026):
  *   { id, createdAt (ms number, or ISO string for external items), type: "TWEET"|"REPLY"|"EXTERNAL"|...,
- *     author: { id, handle, name, avatar, ... }, text, isRetweet, isQuote, isReply, isSelfReply,
- *     replyTo, quotedTweet, originalAuthor, media: { images: string[], videos: [...] }, originalMedia,
+ *     author: { id, handle, name, avatar, verified, badge, parody, followersCount, createdAt? (X's date form),
+ *       bio?, banner?, website?, ... }, text, isRetweet, isQuote, isReply, isSelfReply,
+ *     replyTo, quotedTweet (each with text, media and metrics), originalAuthor,
+ *     media: { images: string[], videos: [...] }, originalMedia, metrics: { likes, quotes, replies, retweets, views },
  *     tweetUrl, provider, label?, category? }
  *
  * A generic fallback handles flat/twitter-api shaped objects so fixtures from other sources still parse.
@@ -77,6 +79,37 @@ function verifiedOf(obj: Rec | undefined): boolean | undefined {
   return typeof v === "boolean" ? v : undefined;
 }
 
+/** A whole, non-negative count; undefined for anything else. */
+function countOf(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined;
+}
+
+/** The author's follower count, which j7tracker sends with every tweet. */
+function followersOf(author: Rec): number | undefined {
+  return countOf(pick(author, ["followersCount", "followers_count", "followers"]));
+}
+
+/** When the account was created: j7tracker says so for some authors, in X's "Wed May 05 12:03:43 +0000 2021" form. */
+function joinedAtOf(author: Rec): string | undefined {
+  const v = author["createdAt"];
+  if (typeof v !== "string" && typeof v !== "number") return undefined;
+  const ms = typeof v === "number" ? v : Date.parse(v);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+/** j7tracker's `metrics: { likes, quotes, replies, retweets, views }`; absent on payloads without it. */
+function metricsOf(obj: Rec): TweetStats | undefined {
+  const m = obj["metrics"];
+  if (!isRec(m)) return undefined;
+  const stats = {
+    likes: countOf(m["likes"]) ?? null,
+    replies: countOf(m["replies"]) ?? null,
+    retweets: countOf(m["retweets"]) ?? null,
+    views: countOf(m["views"]) ?? null,
+  };
+  return Object.values(stats).every((v) => v === null) ? undefined : stats;
+}
+
 function j7Kind(obj: Rec): TweetKind {
   const type = str(obj["type"])?.toUpperCase();
   if (type === "EXTERNAL") return "external";
@@ -111,6 +144,21 @@ function j7Parent(obj: Rec, kind: TweetKind): ParentTweet | undefined {
     verified: verifiedOf(author) ?? verifiedOf(p),
     text: str(p["text"]) ?? "",
     mediaUrls: j7Media(p),
+    stats: metricsOf(p),
+  };
+}
+
+/** A retweet's `originalAuthor`: the account whose post it repeats; undefined when it names no handle. */
+function j7OriginalAuthor(obj: Rec): TweetAuthor | undefined {
+  const o = obj["originalAuthor"];
+  if (!isRec(o)) return undefined;
+  const handle = pickStr(o, ["handle", "screen_name", "username"]);
+  if (!handle) return undefined;
+  return {
+    handle: handle.replace(/^@/, "").toLowerCase(),
+    name: pickStr(o, ["name"]) ?? handle,
+    avatarUrl: avatarOf(o),
+    verified: verifiedOf(o),
   };
 }
 
@@ -132,10 +180,13 @@ function normalizeJ7(obj: Rec, receivedAt: Date): TweetEvent | undefined {
     avatarUrl: avatarOf(author),
     verified: verifiedOf(author),
     label: str(obj["label"]),
+    followers: followersOf(author),
+    joinedAt: joinedAtOf(author),
     text,
     mediaUrls: j7Media(obj),
     kind,
     parent: j7Parent(obj, kind),
+    originalAuthor: kind === "retweet" ? j7OriginalAuthor(obj) : undefined,
     createdAt: toDate(obj["createdAt"], receivedAt),
     receivedAt,
     raw: obj,

@@ -46,6 +46,9 @@ const VersionSchema = z
 
 const CheckSchema = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() }).loose();
 
+const feedCount = z.number().int().nonnegative().nullable().default(null);
+const FeedStatsSchema = z.object({ likes: feedCount, replies: feedCount, retweets: feedCount, views: feedCount });
+
 const FeedTweetSchema = z
   .object({
     id: z.string(),
@@ -57,7 +60,19 @@ const FeedTweetSchema = z
     verified: z.boolean().default(false),
     mediaUrls: z.array(z.string()).default([]),
     kind: z.enum(["original", "reply", "retweet", "quote", "external"]).catch("original"),
+    originalAuthor: z
+      .object({
+        handle: z.string(),
+        name: z.string().default(""),
+        avatarUrl: nullableString,
+        verified: z.boolean().default(false),
+      })
+      .loose()
+      .nullable()
+      .default(null),
     label: nullableString,
+    followers: z.number().int().nonnegative().nullable().default(null),
+    joinedAt: nullableString,
     createdAt: z.string(),
     receivedAt: z.string(),
     parent: z
@@ -71,6 +86,7 @@ const FeedTweetSchema = z
         createdAt: nullableString,
         text: z.string().default(""),
         mediaUrls: z.array(z.string()).default([]),
+        stats: FeedStatsSchema.nullable().default(null),
       })
       .loose()
       .nullable()

@@ -143,18 +143,28 @@ export function TokenDeploy({
   const [imageError, setImageError] = useState<string | null>(null);
   const [urlOpen, setUrlOpen] = useState(false);
   const [urlText, setUrlText] = useState("");
+  /** The scene Generate asks for, once edited by hand; until then it follows the suggestion or the name. */
+  const [sceneEdit, setSceneEdit] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const deploy = useDeploy(onDeployed);
 
   const available = useMemo(() => (pairs ?? []).filter((p) => p.available), [pairs]);
   // The pair: what the namer chose, else the last one used here, else the first available.
   const pairSymbol = available.some((p) => p.symbol === pair) ? pair : (available[0]?.symbol ?? "");
+  // A retweet's feed record names the reposter; the coin is about the post, so the writer is shown and pictured.
+  const writer = tweet.originalAuthor
+    ? {
+        authorName: tweet.originalAuthor.name,
+        authorHandle: tweet.originalAuthor.handle,
+        avatarUrl: tweet.originalAuthor.avatarUrl,
+      }
+    : tweet;
   const remote = useMemo<RemotePicture[]>(() => {
     const out: RemotePicture[] = tweet.mediaUrls.map((url) => ({ url, source: "tweet" }));
     for (const url of tweet.parent?.mediaUrls ?? []) out.push({ url, source: "parent" });
-    if (tweet.avatarUrl) out.push({ url: largeAvatar(tweet.avatarUrl), source: "avatar" });
+    if (writer.avatarUrl) out.push({ url: largeAvatar(writer.avatarUrl), source: "avatar" });
     return out;
-  }, [tweet]);
+  }, [tweet, writer.avatarUrl]);
 
   const effectiveTicker = autoTicker ? tickerFromName(name) : ticker;
   const trimmedName = name.trim();
@@ -259,14 +269,17 @@ export function TokenDeploy({
     }
   };
 
+  // What Generate draws: the chosen suggestion's scene, else the name, unless the box was edited by hand.
+  const candidate = ideas?.candidates.find((c) => c.name === trimmedName);
+  const autoScene = candidate?.imagePrompt ?? (trimmedName ? `${trimmedName}, as a memecoin logo` : tweet.text);
+  const scene = sceneEdit ?? autoScene;
+
   const generate = async () => {
-    const candidate = ideas?.candidates.find((c) => c.name === trimmedName);
-    const scene = candidate?.imagePrompt ?? (trimmedName ? `${trimmedName}, as a memecoin logo` : tweet.text);
     if (!scene.trim() || !pairSymbol) return;
     setImageBusy("generate");
     setImageError(null);
     try {
-      addStaged([await api.generateImage(tweet.id, scene, pairSymbol)]);
+      addStaged([await api.generateImage(tweet.id, scene.trim(), pairSymbol)]);
     } catch (err) {
       setImageError(failure(err));
     } finally {
@@ -371,9 +384,10 @@ export function TokenDeploy({
       onClose={onClose}
       intro={
         <p className="modal__intro deploy__post">
-          <TweetAvatar tweet={tweet} size="sm" />
+          <TweetAvatar tweet={writer} size="sm" />
           <span className="deploy__post-who">
-            <b>{tweet.authorName}</b> @{tweet.authorHandle}
+            <b>{writer.authorName}</b> @{writer.authorHandle}
+            {tweet.originalAuthor ? ` · reposted by @${tweet.authorHandle}` : ""}
           </span>
           <span className="deploy__post-text">{tweet.text || "(no text)"}</span>
         </p>
@@ -530,6 +544,18 @@ export function TokenDeploy({
             <AlertIcon /> {ideasError}
           </p>
         )}
+        {ideas && (
+          <details className="deploy__prompt">
+            <summary>
+              What the namer was asked · {ideas.prompt.model}
+              {ideas.pairOutcome !== "rule" ? ` · pair ${ideas.pairOutcome === "chosen" ? "chosen" : "fallback"}` : ""}
+            </summary>
+            <span className="deploy__prompt-title">System prompt</span>
+            <pre className="deploy__prompt-block">{ideas.prompt.system}</pre>
+            <span className="deploy__prompt-title">Message</span>
+            <pre className="deploy__prompt-block">{ideas.prompt.user}</pre>
+          </details>
+        )}
 
         <div className="deploy__grid">
           <label className="field">
@@ -596,7 +622,9 @@ export function TokenDeploy({
                   title={
                     s.borrowed
                       ? `${s.borrowed.name} ($${s.borrowed.symbol}) on ${s.borrowed.chain} · ATH ${formatUsd(s.borrowed.athMarketCapUsd)} · ${formatCount(s.borrowed.holders)} holders`
-                      : `${SOURCE_TAG[s.source]} picture`
+                      : s.generated
+                        ? `${s.generated.model}: ${s.generated.prompt}`
+                        : `${SOURCE_TAG[s.source]} picture`
                   }
                 >
                   <img src={s.url} alt="" />
@@ -621,6 +649,39 @@ export function TokenDeploy({
             hidden
             onChange={(e) => void upload(e.target.files?.[0])}
           />
+          {canGenerate && (
+            <label className="field deploy__scene">
+              <span className="field__label deploy__label">
+                <span>Scene for Generate</span>
+                <span className="deploy__counter">
+                  {sceneEdit === null
+                    ? candidate
+                      ? "from the suggestion"
+                      : trimmedName
+                        ? "from the name"
+                        : "from the post"
+                    : "edited"}
+                  {sceneEdit !== null && (
+                    <>
+                      {" · "}
+                      <button type="button" className="link-btn" onClick={() => setSceneEdit(null)}>
+                        reset
+                      </button>
+                    </>
+                  )}
+                </span>
+              </span>
+              <textarea
+                className="textarea"
+                rows={2}
+                value={scene}
+                maxLength={600}
+                placeholder="What the image model should draw"
+                onChange={(e) => setSceneEdit(e.target.value)}
+                disabled={imageBusy !== null || busy || settled}
+              />
+            </label>
+          )}
           <div className="deploy__image-actions">
             <button
               type="button"
@@ -643,10 +704,10 @@ export function TokenDeploy({
               type="button"
               className="btn btn--ghost btn--sm"
               onClick={() => void generate()}
-              disabled={!canGenerate || imageBusy !== null || busy || settled || !pairSymbol}
+              disabled={!canGenerate || imageBusy !== null || busy || settled || !pairSymbol || !scene.trim()}
               title={
                 canGenerate
-                  ? "Draw a picture with the image model from the chosen suggestion's scene, or the name (one call, a few cents)"
+                  ? "Draw a picture with the image model from the scene above (one call, a few cents)"
                   : "OPENAI_API_KEY is not set in this dashboard's environment"
               }
             >
@@ -693,6 +754,12 @@ export function TokenDeploy({
             <p className="banner banner--warn" role="alert">
               <AlertIcon /> {imageError}
             </p>
+          )}
+          {stagedSelected?.generated && (
+            <details className="deploy__prompt">
+              <summary>Prompt this picture was drawn from · {stagedSelected.generated.model}</summary>
+              <pre className="deploy__prompt-block">{stagedSelected.generated.prompt}</pre>
+            </details>
           )}
         </fieldset>
 

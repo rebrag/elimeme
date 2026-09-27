@@ -19,6 +19,7 @@ import { loopbackOrigins } from "../config/ports.js";
 import { loadPairs } from "../config/pairs.js";
 import { ensureRulesFile, resolveRulesFile } from "../config/rules-file.js";
 import { SyndicationParentFetcher } from "../feed/parent.js";
+import { FxProfileFetcher } from "../feed/profile.js";
 import { logger } from "../logger.js";
 import { LongApi } from "../long/api.js";
 import { LaunchFactory } from "../long/factory.js";
@@ -37,6 +38,7 @@ import { SpendReader } from "./spend.js";
 import { DashboardStore } from "./store.js";
 import { SpendLedger, spendFile } from "../store/spend.js";
 import { SwapService } from "./swaps.js";
+import { ProfileService } from "./profiles.js";
 import { TweetService } from "./tweets.js";
 import { TxQueue } from "./txqueue.js";
 
@@ -63,7 +65,8 @@ async function main(): Promise<void> {
     log: log.child({ mod: "chain-launches" }),
   });
   const spend = new SpendReader(spendFile(resolve(env.STATE_DIR)));
-  const tweets = new TweetService({ store, fetcher: new SyndicationParentFetcher(log), log });
+  const profiles = new ProfileService({ store, fetcher: new FxProfileFetcher(log), log });
+  const tweets = new TweetService({ store, fetcher: new SyndicationParentFetcher(log), profiles, log });
   const portfolio = new PortfolioService({
     publicClient: clients.publicClient,
     wallet,

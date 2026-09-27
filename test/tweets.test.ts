@@ -16,7 +16,7 @@ const detail: TweetDetail = {
   createdAt: "2026-09-26T23:25:48.000Z",
   text: "They Kant explain it",
   mediaUrls: [],
-  stats: { likes: 1, replies: 0, retweets: null },
+  stats: { likes: 1, replies: 0, retweets: null, views: null },
   kind: "quote",
   replyTo: null,
   parent: {
@@ -29,7 +29,7 @@ const detail: TweetDetail = {
     createdAt: "2026-09-26T02:48:12.000Z",
     text: "Can someone explain",
     mediaUrls: ["https://pbs.twimg.com/media/m.jpg"],
-    stats: { likes: 387, replies: 81, retweets: 24 },
+    stats: { likes: 387, replies: 81, retweets: 24, views: null },
   },
 };
 
@@ -46,11 +46,27 @@ describe("TweetService", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const service = (fetch: (id: string) => Promise<TweetDetail | undefined>, now = () => 1_000_000) => {
+  const service = (
+    fetch: (id: string) => Promise<TweetDetail | undefined>,
+    now = () => 1_000_000,
+    profile: { followers: number | null; joinedAt: string | null } | null = null,
+  ) => {
     const fetcher = { fetch: vi.fn(fetch) };
+    const profiles = { get: vi.fn(() => Promise.resolve(profile)) };
     const log = { info: vi.fn(), warn: vi.fn() } as never;
-    return { service: new TweetService({ store, fetcher, log, now }), fetcher };
+    return { service: new TweetService({ store, fetcher, profiles, log, now }), fetcher, profiles };
   };
+
+  it("lays the author's profile over every post it serves, from the store or from X", async () => {
+    const profile = { followers: 12_345, joinedAt: "2017-11-03T15:05:06.000Z" };
+    const { service: s, profiles } = service(() => Promise.resolve(detail), undefined, profile);
+    expect((await s.get("10"))?.profile).toEqual(profile);
+    expect((await s.get("10"))?.profile).toEqual(profile);
+    expect(profiles.get).toHaveBeenCalledTimes(2);
+    expect(profiles.get).toHaveBeenCalledWith("toly");
+    // The record itself keeps no profile: it is looked up on read, so the numbers stay current.
+    expect(store.getTweet("10")).not.toHaveProperty("profile");
+  });
 
   it("fetches a post once and serves the stored copy after that", async () => {
     const { service: s, fetcher } = service(() => Promise.resolve(detail));
@@ -101,13 +117,13 @@ describe("TweetService", () => {
     const back = service(() => Promise.resolve(detail));
     const upgraded = await back.service.get("10");
     expect(upgraded).toMatchObject({ version: TWEET_VIEW_VERSION, stats: { likes: 1 }, kind: "quote" });
-    expect(upgraded?.parent?.stats).toEqual({ likes: 387, replies: 81, retweets: 24 });
+    expect(upgraded?.parent?.stats).toEqual({ likes: 387, replies: 81, retweets: 24, views: null });
     expect(await back.service.get("10")).toEqual(upgraded);
     expect(back.fetcher.fetch).toHaveBeenCalledTimes(1);
   });
 
   it("turns a stored post back into a feed event for the namer", () => {
-    const view = { ...toTweetView(detail), version: TWEET_VIEW_VERSION, fetchedAt: "now" };
+    const view = { ...toTweetView(detail), version: TWEET_VIEW_VERSION, fetchedAt: "now", profile: null };
     const event = tweetEventFromView(view);
     expect(event).toMatchObject({
       id: "10",

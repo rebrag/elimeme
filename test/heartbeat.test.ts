@@ -133,6 +133,28 @@ describe("heartbeat", () => {
     expect(status.snapshot().inFlight).toBe(0);
   });
 
+  it("keeps who wrote a reposted tweet next to the account that reposted it", () => {
+    const status = new BotStatus(identity, () => new Date("2026-09-19T10:00:00.000Z"));
+    status.tweetSeen(
+      tweet("7", {
+        kind: "retweet",
+        originalAuthor: { handle: "elonmusk", name: "Elon Musk", avatarUrl: "https://pbs.twimg.com/e.jpg" },
+      }),
+    );
+    status.tweetSeen(tweet("8"));
+    const [plain, repost] = status.snapshot().recentTweets;
+    expect(repost).toMatchObject({
+      authorHandle: "alice",
+      originalAuthor: {
+        handle: "elonmusk",
+        name: "Elon Musk",
+        avatarUrl: "https://pbs.twimg.com/e.jpg",
+        verified: false,
+      },
+    });
+    expect(plain?.originalAuthor).toBeNull();
+  });
+
   it("keeps the newest feed tweets first, with what became of each", () => {
     const status = new BotStatus(identity, () => new Date("2026-09-19T10:00:00.000Z"));
     status.tweetSeen(
@@ -140,6 +162,8 @@ describe("heartbeat", () => {
         kind: "reply",
         verified: true,
         label: "Crypto trader / KOL",
+        followers: 1_905_336,
+        joinedAt: "2021-05-05T12:03:43.000Z",
         parent: {
           id: "0",
           url: "https://x.com/bob/status/0",
@@ -150,6 +174,7 @@ describe("heartbeat", () => {
           createdAt: "2026-09-19T09:50:00.000Z",
           text: "",
           mediaUrls: ["https://pbs.twimg.com/media/b1.jpg", "b2", "b3", "b4", "b5"],
+          stats: { likes: 34, replies: 5, retweets: 10, views: 1729 },
         },
       }),
     );
@@ -170,12 +195,16 @@ describe("heartbeat", () => {
       avatarUrl: "https://pbs.twimg.com/profile_images/1/a.jpg",
       verified: false,
       label: null,
+      followers: null,
+      joinedAt: null,
     });
     expect(snap.recentTweets[1]).toMatchObject({
       id: "1",
       kind: "reply",
       verified: true,
       label: "Crypto trader / KOL",
+      followers: 1_905_336,
+      joinedAt: "2021-05-05T12:03:43.000Z",
       rule: "replies",
       outcome: "skipped",
       detail: "author cooldown",
@@ -187,6 +216,7 @@ describe("heartbeat", () => {
         avatarUrl: "https://pbs.twimg.com/profile_images/2/b.jpg",
         verified: true,
         createdAt: "2026-09-19T09:50:00.000Z",
+        stats: { likes: 34, replies: 5, retweets: 10, views: 1729 },
         text: "",
         mediaUrls: ["https://pbs.twimg.com/media/b1.jpg", "b2", "b3", "b4"],
       },

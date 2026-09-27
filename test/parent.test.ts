@@ -52,7 +52,7 @@ describe("syndication lookup", () => {
       createdAt: "2026-09-19T21:55:00.000Z",
       text: "Maybe I will finally become a game designer",
       mediaUrls: ["https://pbs.twimg.com/media/one.jpg"],
-      stats: { likes: null, replies: null, retweets: null },
+      stats: { likes: null, replies: null, retweets: null, views: null },
       kind: "original",
       replyTo: null,
       parent: null,
@@ -68,7 +68,7 @@ describe("syndication lookup", () => {
       kind: "quote",
       replyTo: null,
       // The top-level post never says how often it was reposted.
-      stats: { likes: 24, replies: 2, retweets: null },
+      stats: { likes: 24, replies: 2, retweets: null, views: null },
     });
     expect(quote?.parent).toEqual({
       id: "2103677990769230004",
@@ -80,7 +80,7 @@ describe("syndication lookup", () => {
       createdAt: "2026-09-26T02:48:12.000Z",
       text: "Can someone explain how an LLM can be mistreated or oppressed please.",
       mediaUrls: [],
-      stats: { likes: 390, replies: 84, retweets: 25 },
+      stats: { likes: 390, replies: 84, retweets: 25, views: null },
     });
   });
 
@@ -96,7 +96,7 @@ describe("syndication lookup", () => {
       authorHandle: "thebasedcapital",
       authorName: "basedcapital",
       verified: true,
-      stats: { likes: 2, replies: 1, retweets: 0 },
+      stats: { likes: 2, replies: 1, retweets: 0, views: null },
     });
   });
 

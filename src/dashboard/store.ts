@@ -3,7 +3,19 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Address, Hex } from "viem";
 import { TWEET_VIEW_VERSION } from "./tweets.js";
-import type { BorrowedLogo, ClaimRecord, DeployRecord, NestedTweetView, SwapRecord, TweetView } from "./types.js";
+import type {
+  AuthorProfile,
+  BorrowedLogo,
+  ClaimRecord,
+  DeployRecord,
+  NestedTweetView,
+  SwapRecord,
+  TweetView,
+} from "./types.js";
+
+/** A fetched post as the store keeps it: the author's profile is looked up separately and laid over on read. */
+export type StoredTweet = Omit<TweetView, "profile">;
+export type ProfileRecord = AuthorProfile & { fetchedAt: string };
 
 /**
  * The dashboard's own persistence, kept apart from the bot's state.json (which the bot process owns and rewrites).
@@ -70,7 +82,14 @@ const SwapRecordSchema: z.ZodType<SwapRecord, unknown> = z.object({
 });
 
 const count = z.number().int().nonnegative().nullable();
-const TweetStatsSchema = z.object({ likes: count, replies: count, retweets: count });
+const TweetStatsSchema = z.object({ likes: count, replies: count, retweets: count, views: count.default(null) });
+
+/** An author's numbers as last looked up; served for a day, then looked up again. */
+const ProfileRecordSchema: z.ZodType<ProfileRecord, unknown> = z.object({
+  followers: count,
+  joinedAt: z.string().nullable(),
+  fetchedAt: z.string(),
+});
 
 const NestedTweetSchema: z.ZodType<NestedTweetView, unknown> = z.object({
   id: z.string(),
@@ -86,7 +105,7 @@ const NestedTweetSchema: z.ZodType<NestedTweetView, unknown> = z.object({
 });
 
 /** Records written before version 2 default the fields they lack; `TweetService` fetches them once more. */
-const TweetSchema: z.ZodType<TweetView, unknown> = z.object({
+const TweetSchema: z.ZodType<StoredTweet, unknown> = z.object({
   version: z.number().int().default(1),
   id: z.string(),
   url: z.string(),
@@ -181,6 +200,8 @@ const DashboardStateSchema = z
     chainLaunches: ChainLaunchLogSchema.nullable().default(null),
     /** Coins launched by hand from the dashboard, oldest first. */
     deploys: z.array(DeployRecordSchema).default([]),
+    /** Authors' followers and join dates by handle, each a day old at most before it is looked up again. */
+    profiles: z.record(z.string(), ProfileRecordSchema).default({}),
   })
   .loose();
 type DashboardState = z.infer<typeof DashboardStateSchema>;
@@ -188,6 +209,7 @@ type DashboardState = z.infer<typeof DashboardStateSchema>;
 const MAX_CLAIMS = 500;
 const MAX_SWAPS = 500;
 const MAX_DEPLOYS = 200;
+const MAX_PROFILES = 2000;
 
 export class DashboardStore {
   private state: DashboardState = {
@@ -199,6 +221,7 @@ export class DashboardStore {
     tweets: {},
     chainLaunches: null,
     deploys: [],
+    profiles: {},
   };
   private writing: Promise<void> = Promise.resolve();
 
@@ -330,13 +353,32 @@ export class DashboardStore {
     return record;
   }
 
-  getTweet(id: string): TweetView | undefined {
+  getTweet(id: string): StoredTweet | undefined {
     return this.state.tweets[id];
   }
 
-  putTweet(tweet: Omit<TweetView, "fetchedAt" | "version">): TweetView {
+  putTweet(tweet: Omit<StoredTweet, "fetchedAt" | "version">): StoredTweet {
     const record = { ...tweet, version: TWEET_VIEW_VERSION, fetchedAt: new Date().toISOString() };
     this.state.tweets[tweet.id] = record;
+    this.scheduleWrite();
+    return record;
+  }
+
+  getProfile(handle: string): ProfileRecord | undefined {
+    return this.state.profiles[handle];
+  }
+
+  /** Keeps the newest profiles only: the oldest lookups make room once the map is full. */
+  putProfile(handle: string, profile: AuthorProfile, fetchedAt: string): ProfileRecord {
+    const record: ProfileRecord = { followers: profile.followers, joinedAt: profile.joinedAt, fetchedAt };
+    this.state.profiles[handle] = record;
+    const handles = Object.keys(this.state.profiles);
+    if (handles.length > MAX_PROFILES) {
+      handles
+        .sort((a, b) => Date.parse(this.state.profiles[a]!.fetchedAt) - Date.parse(this.state.profiles[b]!.fetchedAt))
+        .slice(0, handles.length - MAX_PROFILES)
+        .forEach((h) => delete this.state.profiles[h]);
+    }
     this.scheduleWrite();
     return record;
   }

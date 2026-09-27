@@ -100,6 +100,12 @@ export function formatDate(iso: string | null | undefined): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** "Nov 2017": the month an account was created, the way X shows it. */
+export function formatMonthYear(iso: string | null | undefined): string {
+  if (!iso) return NA;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+}
+
 /** `1a2b3c4* main [worktree]`: short commit, a star for uncommitted changes, the branch, the worktree directory. */
 export function describeBuild(build: {
   shortSha: string | null;
